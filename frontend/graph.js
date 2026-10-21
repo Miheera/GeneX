@@ -4,14 +4,14 @@ import { API_BASE, apiFetch, setElem, showError, showTooltip, moveTooltip, hideT
 /* ═══════════════════════════════════════════════════════════════════
    GRAPH LOADING & FILTERING
 ═══════════════════════════════════════════════════════════════════ */
-export async function loadGraph(cancerKey = 'breast_cancer') {
+export async function loadGraph(cancerKey = 'breast_cancer', coverage = state.candidateCoverage) {
     const statusEl = document.getElementById('graph-status');
     statusEl.textContent = 'Loading graph…';
     statusEl.hidden = false;
 
     try {
         const [res, configRes] = await Promise.all([
-            apiFetch(`${API_BASE}/api/graph/${cancerKey}`),
+            apiFetch(`${API_BASE}/api/graph/${cancerKey}?coverage=${encodeURIComponent(coverage)}`),
             apiFetch(`${API_BASE}/api/config/seeds`),
         ]);
         if (!res.ok) throw new Error(`Server returned HTTP ${res.status}`);
@@ -28,6 +28,7 @@ export async function loadGraph(cancerKey = 'breast_cancer') {
             }
         }
         state.fullGraphData = await res.json();
+        state.cancerType = cancerKey;
         // Normalise: backend uses 'edges', D3 helpers expect 'links'
         if (!state.fullGraphData.links && state.fullGraphData.edges) {
             state.fullGraphData.links = state.fullGraphData.edges;
@@ -48,7 +49,8 @@ export async function loadGraph(cancerKey = 'breast_cancer') {
 
 
         // Render seed view
-        renderSeedView();
+        if (state.activeView === 'perturb') renderSimulationCanvas();
+        else renderSeedView();
         statusEl.hidden = true;
 
     } catch(err) {
@@ -157,9 +159,65 @@ export function renderSeedView() {
     state.networkView   = 'seed';
     state.canvasGraphData = getSeedSubnetwork();
     renderGraph(state.canvasGraphData);
+    const summary = `13 seeds + neighbours (${state.canvasGraphData.nodes.length} nodes)`;
+    setElem('sim-canvas-summary', summary);
+    setElem('seed-canvas-summary', summary);
+    if (state.fullGraphData) {
+        const coverageLabel = `Coverage graph: ${state.fullGraphData.nodes.length.toLocaleString()} nodes`;
+        setElem('sim-coverage-count', coverageLabel);
+        setElem('seed-coverage-count', coverageLabel);
+    }
     document.getElementById('show-full-network').classList.add('active');
     document.getElementById('show-neighborhood').classList.remove('active');
     document.getElementById('show-neighborhood').disabled = !state.selectedNodeId;
+}
+
+export function renderSimulationCanvas() {
+    state.activeCanvasSvgId = 'network-svg-p';
+    if (!state.fullGraphData) return;
+    state.networkView = 'seed';
+    state.rwrFocusActive = false;
+    state.canvasGraphData = getSeedSubnetwork();
+    renderGraph(state.canvasGraphData);
+    setElem('sim-canvas-summary', `13 seeds + neighbours (${state.canvasGraphData.nodes.length} nodes)`);
+    setElem('sim-coverage-count', `Coverage graph: ${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
+    setElem('seed-coverage-count', `Coverage graph: ${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
+    const warning = document.getElementById('sim-full-network-warning');
+    if (warning) {
+        warning.hidden = state.fullGraphData.nodes.length <= 300;
+        warning.textContent = `Warning: the full network has ${state.fullGraphData.nodes.length.toLocaleString()} nodes and may be slow to render.`;
+    }
+}
+
+export function tearDownSimulationCanvas() {
+    if (state.activeCanvasSvgId !== 'network-svg-p') return;
+    state.d3Simulation?.stop();
+    state.d3Simulation = null;
+    d3.select('#network-svg-p').selectAll('*').remove();
+    state.svgRoot = null;
+    state.zoomBehavior = null;
+    state.nodeSel = null;
+    state.linkSel = null;
+    state.labelSel = null;
+    state.linkWidthScale = null;
+    state.activeCanvasSvgId = null;
+}
+
+function nodeSetHash(nodes) {
+    const input = nodes.map(node => node.id).sort().join('|');
+    let hash = 2166136261;
+    for (let i = 0; i < input.length; i += 1) {
+        hash ^= input.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16);
+}
+
+function getLayoutPositions(nodes) {
+    const context = [state.cancerType || 'breast_cancer', state.candidateCoverage || 'imputed', nodeSetHash(nodes)].join(':');
+    state.layoutContext = context;
+    if (!state.savedNodePositions[context]) state.savedNodePositions[context] = {};
+    return state.savedNodePositions[context];
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -202,7 +260,7 @@ export function nodeRadius(d) {
 }
 
 export function renderGraph(data) {
-    const svgEl = document.getElementById('network-svg');
+    const svgEl = document.getElementById(state.activeCanvasSvgId || 'network-svg');
     if (!svgEl) return;
     state.hoveredNodeId = null;
 
@@ -222,8 +280,9 @@ export function renderGraph(data) {
 
     // Reuse saved normalized positions so dragged nodes stay put through
     // threshold changes, subnetwork refreshes, and page reloads.
+    const layoutPositions = getLayoutPositions(data.nodes);
     const nodes = data.nodes.map(n => {
-        const position = state.savedNodePositions[n.id];
+        const position = layoutPositions[n.id];
         if (!position) return { ...n };
         const x = position.x * W;
         const y = position.y * H;
@@ -307,7 +366,7 @@ export function renderGraph(data) {
                     // normalized coordinates also carries the layout across
                     // a rerender or reload without disabling physics nearby.
                     d.fx = d.x; d.fy = d.y;
-                    state.savedNodePositions[d.id] = { x: d.x / W, y: d.y / H };
+                    layoutPositions[d.id] = { x: d.x / W, y: d.y / H };
                     persistNodePositions();
                 })
         );
@@ -352,7 +411,7 @@ export function renderGraph(data) {
 }
 
 export function fitGenxNetwork({ reheat = false } = {}) {
-    const svgEl2  = document.getElementById('network-svg');
+    const svgEl2  = document.getElementById(state.activeCanvasSvgId || 'network-svg');
     if (!svgEl2 || !state.zoomBehavior || !state.nodeSel) return;
 
     const bounds = svgEl2.getBoundingClientRect();
@@ -363,7 +422,7 @@ export function fitGenxNetwork({ reheat = false } = {}) {
     // Keep the graph in the usable canvas area between the title and the
     // post-RWR controls instead of centering it underneath either overlay.
     const topInset = 70;
-    const focusBar = document.getElementById('rwr-focus-bar');
+    const focusBar = document.getElementById(state.activeCanvasSvgId === 'network-svg-p' ? 'rwr-focus-bar-p' : 'rwr-focus-bar');
     const bottomInset = focusBar && !focusBar.hidden ? 76 : 20;
     const centerX = W2 / 2;
     const centerY = (topInset + H2 - bottomInset) / 2;
@@ -449,6 +508,7 @@ export function recolorNodes() {
 
 export function selectNode(id) {
     state.selectedNodeId = id;
+    state.selectedGene = id;
     recolorNodes();
     updateLinkEmphasis(state.hoveredNodeId || id);
 
@@ -642,10 +702,22 @@ export function setupNetworkControls() {
     document.getElementById('fit-network')?.addEventListener('click', () => fitGenxNetwork?.());
     document.getElementById('fit-network-p')?.addEventListener('click', () => fitGenxNetwork?.());
     document.getElementById('show-full-network-p')?.addEventListener('click', () => renderSeedView());
+    document.getElementById('show-full-sim-network')?.addEventListener('click', () => {
+        if (!state.fullGraphData) return;
+        state.networkView = 'full';
+        state.rwrFocusActive = false;
+        state.canvasGraphData = {
+            nodes: state.fullGraphData.nodes,
+            links: state.fullGraphData.links.filter(edge => edgePassesThreshold(edge)),
+        };
+        renderGraph(state.canvasGraphData);
+        setElem('sim-canvas-summary', `Full network (${state.canvasGraphData.nodes.length} nodes)`);
+        setElem('sim-coverage-count', `Coverage graph: ${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
+    });
     document.getElementById('export-svg-btn')?.addEventListener('click', exportSVG);
     document.getElementById('reset-node-layout')?.addEventListener('click', () => {
-        state.savedNodePositions = {};
-        try { localStorage.removeItem(state.NODE_LAYOUT_STORAGE_KEY); } catch { /* ignore */ }
+        if (state.layoutContext) state.savedNodePositions[state.layoutContext] = {};
+        persistNodePositions();
         if (state.canvasGraphData) renderGraph(state.canvasGraphData);
     });
 
@@ -658,9 +730,16 @@ export function setupNetworkControls() {
 
     // RWR focus bar
     document.getElementById('focus-top-rwr')?.addEventListener('click', focusTopRwrGenes);
+    document.getElementById('focus-top-rwr-p')?.addEventListener('click', focusTopRwrGenes);
     document.getElementById('reset-rwr-focus')?.addEventListener('click', () => {
         state.rwrFocusActive = false;
         hideElem('rwr-focus-bar');
+        renderSeedView();
+        recolorNodes();
+    });
+    document.getElementById('reset-rwr-focus-p')?.addEventListener('click', () => {
+        state.rwrFocusActive = false;
+        hideElem('rwr-focus-bar-p');
         renderSeedView();
         recolorNodes();
     });
@@ -678,7 +757,8 @@ export function applyThresholdToCanvas() {
 
 export function focusTopRwrGenes() {
     if (!state.lastRwrScores || !state.fullGraphData) return;
-    const k = parseInt(document.getElementById('rwr-top-k')?.value || '25');
+    const inputId = state.activeCanvasSvgId === 'network-svg-p' ? 'rwr-top-k-p' : 'rwr-top-k';
+    const k = parseInt(document.getElementById(inputId)?.value || '25');
     const sorted = Object.entries(state.lastRwrScores)
         .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
         .slice(0, k)

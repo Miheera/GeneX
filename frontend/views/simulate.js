@@ -1,6 +1,18 @@
 import { state } from '../store.js';
 import { API_BASE, apiFetch, fmt, fmtPct, setElem, showElem, hideElem, showTooltip, hideTooltip, showError, hideError } from '../api.js';
-import { COLORS, rwrColorScale, edgePassesThreshold, getSeedSubnetwork, renderGraph, renderSeedView, refreshCanvasStats, selectNode, fitGenxNetwork } from '../graph.js';
+import { COLORS, rwrColorScale, edgePassesThreshold, getSeedSubnetwork, renderGraph, renderSeedView, refreshCanvasStats, selectNode, fitGenxNetwork, renderSimulationCanvas, tearDownSimulationCanvas } from '../graph.js';
+
+export function enterSimulationView() {
+    const picker = document.getElementById('perturb-gene-search');
+    const selected = state.selectedGene || state.selectedNodeId;
+    if (picker && selected) picker.value = selected;
+    if (selected) selectNode(selected);
+    renderSimulationCanvas();
+}
+
+export function leaveSimulationView() {
+    tearDownSimulationCanvas();
+}
 
 export function setupPerturbationControls() {
     // Type toggle
@@ -65,6 +77,7 @@ export function resetPerturbation() {
     hideElem('synergy-results');
     hideElem('impact-section');
     hideElem('rwr-focus-bar');
+    hideElem('rwr-focus-bar-p');
     showElem('results-empty-hint');
 
     // Reset toggle
@@ -179,7 +192,7 @@ export function displayRwrResults(data) {
     setElem('rwr-alpha',      data.alpha ?? '0.85');
 
     renderImpactChart(data.top_impacted_genes || []);
-    showElem('rwr-focus-bar');
+    showElem(state.activeCanvasSvgId === 'network-svg-p' ? 'rwr-focus-bar-p' : 'rwr-focus-bar');
     requestAnimationFrame(() => fitGenxNetwork?.());
 
     // Update canvas legend

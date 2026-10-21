@@ -201,6 +201,8 @@
                         <!-- floating controls overlay -->
                         <div class="canvas-overlay-bar" id="canvas-overlay-bar">
                             <span class="canvas-title">Gene Association Network</span>
+                            <span class="canvas-hint" id="seed-canvas-summary">13 seeds + neighbours (0 nodes)</span>
+                            <span class="canvas-hint" id="seed-coverage-count">Coverage graph: 881 nodes</span>
                             <span class="canvas-hint">Drag to spread nodes · positions stay saved</span>
                             <div class="canvas-legend" id="canvas-legend-default" aria-label="Node color legend">
                                 <span class="legend-dot" style="background:#4a90d9"></span><span class="legend-txt">Normal</span>
@@ -521,12 +523,32 @@
 
                 </aside>
 
-                <!-- CENTER: D3 canvas (shared with explorer, kept alive) -->
+                <!-- CENTER: Simulator-owned canvas; its D3 simulation is created and stopped with this view. -->
                 <section class="center-panel" aria-label="Perturbation network canvas">
                     <div id="network-container-p" class="network-container-proxy">
-                        <!-- The actual SVG (#network-svg) lives in view-explorer's #network-container.
-                             We move it here when this view is active and return it when switching back. -->
-                        <div id="perturb-canvas-host"></div>
+                        <div class="canvas-overlay-bar">
+                            <span class="canvas-title">Gene Association Network</span>
+                            <span class="canvas-hint" id="sim-canvas-summary">13 seeds + neighbours (0 nodes)</span>
+                            <span class="canvas-hint" id="sim-coverage-count">Coverage graph: 881 nodes</span>
+                            <div class="canvas-legend" id="canvas-legend-default-p" aria-label="Node color legend">
+                                <span class="legend-dot" style="background:#4a90d9"></span><span class="legend-txt">Normal</span>
+                                <span class="legend-dot" style="background:#ef4444"></span><span class="legend-txt">Selected</span>
+                            </div>
+                            <div class="canvas-legend" id="canvas-legend-rwr-p" hidden aria-label="RWR score legend">
+                                <span class="legend-txt">Inhibition (−Δr)</span><span class="rwr-gradient" aria-hidden="true"></span><span class="legend-txt">Activation (+Δr)</span>
+                            </div>
+                        </div>
+                        <div id="sim-full-network-warning" class="inline-warning" role="status" hidden></div>
+                        <button id="show-full-sim-network" class="btn btn-ghost btn-sm sim-full-network" type="button">Show full network</button>
+                        <svg id="network-svg-p" role="img" aria-label="Perturbation gene association network"></svg>
+                        <div id="rwr-focus-bar-p" class="rwr-focus-bar" hidden>
+                            <span class="focus-label">RWR complete.</span>
+                            <label for="rwr-top-k-p" class="focus-label">Show top</label>
+                            <input id="rwr-top-k-p" type="number" min="5" max="100" value="25" class="k-input" aria-label="Number of top response genes to display in simulator">
+                            <label for="rwr-top-k-p" class="focus-label">response genes</label>
+                            <button id="focus-top-rwr-p" class="btn btn-primary btn-sm" type="button">Focus canvas</button>
+                            <button id="reset-rwr-focus-p" class="btn btn-ghost btn-sm" type="button">Show seed view</button>
+                        </div>
                         <div id="perturb-status" class="graph-status" role="status" hidden></div>
                         <div id="perturb-running-banner" class="running-banner" hidden>
                             <span class="spinner" aria-hidden="true"></span>

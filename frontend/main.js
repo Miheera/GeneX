@@ -1,7 +1,7 @@
 import { state } from './store.js';
 import { API_BASE, apiFetch } from './api.js';
 import { loadGraph, refreshCanvasStats, setupNetworkControls, fitGenxNetwork } from './graph.js';
-import { setupPerturbationControls } from './views/simulate.js';
+import { setupPerturbationControls, enterSimulationView, leaveSimulationView } from './views/simulate.js';
 import { setupToleranceControls, setupDruggabilityControls, setupThresholdControls, setupCosmicControls, setupExpressionControls, loadThreshold, loadCosmic, loadDepmapValidation } from './views/discover.js';
 import { setupCandidatePool, loadCandidatePool } from './components/table.js';
 
@@ -129,6 +129,7 @@ export function setupNavigation() {
 
 export function switchView(view) {
     if (view === state.activeView) return;
+    if (state.activeView === 'perturb' && view !== 'perturb') leaveSimulationView();
     state.activeView = view;
 
     // Update nav buttons
@@ -150,21 +151,11 @@ export function switchView(view) {
         el.classList.toggle('active', el.id === paneMap[view]);
     });
 
-    // Move network canvas DOM node to the active host
     if (view === 'perturb') {
-        const host = document.getElementById('perturb-canvas-host');
-        const container = document.getElementById('network-container');
-        if (host && container && !host.contains(container)) {
-            host.appendChild(container);
-        }
-        // Resize simulation
-        setTimeout(() => { fitGenxNetwork({ reheat: true }); }, 50);
+        enterSimulationView();
     } else if (view === 'explorer') {
-        const centerPanel = document.querySelector('#view-explorer .center-panel');
-        const container   = document.getElementById('network-container');
-        if (centerPanel && container && !centerPanel.contains(container)) {
-            centerPanel.appendChild(container);
-        }
+        state.activeCanvasSvgId = 'network-svg';
+        if (state.fullGraphData) loadGraph(state.cancerType, state.candidateCoverage);
         setTimeout(() => { fitGenxNetwork({ reheat: true }); }, 50);
     }
 
@@ -219,6 +210,9 @@ export function initializeDashboard() {
     setupCosmicControls();
     setupExpressionControls();
     setupCandidatePool();
+    document.getElementById('candidate-coverage')?.addEventListener('change', () => {
+        loadGraph('breast_cancer', state.candidateCoverage);
+    });
     loadCandidatePool();
     loadGraph('breast_cancer');
     loadThreshold();

@@ -1,7 +1,7 @@
 /* Shared mutable application state exposed during the first extraction pass.
    Modules import this file before using the legacy cross-module identifiers. */
 export function loadSavedNodePositions() {
-    try { return JSON.parse(localStorage.getItem('genx-node-layout-v1') || '{}'); }
+    try { return JSON.parse(localStorage.getItem('genx-node-layout-v2') || '{}'); }
     catch { return {}; }
 }
 
@@ -28,12 +28,17 @@ export const state = {
     nodeSel: null,
     linkSel: null,
     linkWidthScale: null,
-    NODE_LAYOUT_STORAGE_KEY: 'genx-node-layout-v1',
+    NODE_LAYOUT_STORAGE_KEY: 'genx-node-layout-v2',
+    activeCanvasSvgId: null,
+    layoutContext: null,
     savedNodePositions: null,
     hoveredNodeId: null,
     labelSel: null,
     selectedNodeId: null,
+    selectedGene: null,
+    candidatePair: null,
     networkView: 'seed',
+    cancerType: 'breast_cancer',
     edgeThreshold: 900,
     lastRwrScores: null,
     rwrFocusActive: false,

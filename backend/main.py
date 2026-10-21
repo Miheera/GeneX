@@ -195,7 +195,7 @@ async def get_seed_configuration() -> dict:
     summary="Fetch the full gene interaction graph",
     tags=["Graph"],
 )
-async def get_graph(cancer_type: str) -> GraphResponse:
+async def get_graph(cancer_type: str, coverage: Literal["observed", "imputed"] | None = None) -> GraphResponse:
     """
     Return the full graph as a node-link JSON suitable for D3 rendering.
 
@@ -213,7 +213,7 @@ async def get_graph(cancer_type: str) -> GraphResponse:
             ),
         )
 
-    G = graph_loader.G
+    G = graph_loader.get_graph_for_coverage(coverage) if coverage else graph_loader.G
     if G.number_of_nodes() == 0:
         raise HTTPException(status_code=503, detail="Graph data is not available.")
 
