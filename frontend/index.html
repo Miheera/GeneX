@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GenX — Breast Cancer Gene Network Research Workbench</title>
+    <meta name="description" content="GenX is a research prototype for exploring the breast cancer gene-association network and running virtual perturbation analyses. Scores are model-derived, not experimentally calibrated.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════ AUTH SCREEN ═══════════════════════════════════════ -->
+<section id="auth-screen" class="auth-screen" aria-label="Sign in to GenX">
+    <div class="auth-card">
+        <div class="auth-brand" aria-hidden="true">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.42 4.58a5.4 5.4 0 0 0-7.65 0l-.77.78-.77-.78a5.4 5.4 0 0 0-7.65 0C1.46 6.7 1.33 10.28 4 13l8 8 8-8c2.67-2.72 2.54-6.3.42-8.42z"/></svg>
+            <div>
+                <h1>GenX</h1>
+                <p>Breast cancer gene network research</p>
+            </div>
+        </div>
+
+        <div class="auth-tabs" role="tablist" aria-label="Account access">
+            <button id="auth-tab-login" class="auth-tab active" type="button" role="tab" aria-selected="true" aria-controls="login-form">Sign in</button>
+            <button id="auth-tab-register" class="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="register-form">Create account</button>
+        </div>
+
+        <div id="auth-error" class="auth-error" role="alert" hidden></div>
+
+        <form id="login-form" class="auth-form" novalidate>
+            <h2>Welcome back</h2>
+            <label for="login-email">Institutional email</label>
+            <input id="login-email" name="email" type="email" autocomplete="username" required maxlength="254" placeholder="you@institution.edu">
+            <label for="login-password">Password</label>
+            <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+            <button class="btn btn-primary auth-submit" type="submit">Sign in to GenX</button>
+        </form>
+
+        <form id="register-form" class="auth-form" hidden novalidate>
+            <h2>Create your research account</h2>
+            <label for="register-institution">Institution name</label>
+            <input id="register-institution" name="institution" autocomplete="organization" required maxlength="160" placeholder="Your institution">
+            <label for="register-email">Institutional email</label>
+            <input id="register-email" name="email" type="email" autocomplete="email" required maxlength="254" placeholder="you@institution.edu">
+            <label for="register-password">Password <span class="field-note">(12 characters minimum)</span></label>
+            <input id="register-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256">
+            <button class="btn btn-primary auth-submit" type="submit">Create account</button>
+        </form>
+
+        <p class="auth-footnote">Use an institution-issued email address. This prototype does not verify email ownership or institutional affiliation.</p>
+    </div>
+</section>
+
+<!-- ═══════════════════════════════════════ APP SHELL ═══════════════════════════════════════ -->
+<div id="app-shell" hidden>
+
+    <!-- TOP NAVIGATION -->
+    <header class="top-header" role="banner">
+        <div class="header-left">
+            <div class="logo-mark" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.42 4.58a5.4 5.4 0 0 0-7.65 0l-.77.78-.77-.78a5.4 5.4 0 0 0-7.65 0C1.46 6.7 1.33 10.28 4 13l8 8 8-8c2.67-2.72 2.54-6.3.42-8.42z"/></svg>
+            </div>
+            <span class="app-title">GenX</span>
+            <span class="app-subtitle" aria-label="Breast cancer gene network workbench">Breast Cancer Network Workbench</span>
+        </div>
+
+        <nav class="main-nav" role="tablist" aria-label="Workbench views">
+            <button id="nav-explorer"    class="nav-btn active"  role="tab" aria-selected="true"  aria-controls="view-explorer"    data-view="explorer">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                Target Explorer
+            </button>
+            <button id="nav-perturb"     class="nav-btn"          role="tab" aria-selected="false" aria-controls="view-perturb"     data-view="perturb">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                Perturbation Simulator
+            </button>
+            <button id="nav-depmap"      class="nav-btn"          role="tab" aria-selected="false" aria-controls="view-depmap"      data-view="depmap">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                DepMap Benchmark
+            </button>
+        </nav>
+
+        <div class="header-right">
+            <div class="graph-stats-pill" id="graph-stats-pill" aria-live="polite">
+                <span id="stat-nodes">—</span> nodes · <span id="stat-edges">—</span> edges
+            </div>
+            <span id="signed-in-as" class="signed-in-as" aria-label="Signed-in institution"></span>
+            <button id="logout-button" class="btn btn-ghost" type="button">Sign out</button>
+        </div>
+    </header>
+
+    <!-- Scope notice (only when non-breast is selected) -->
+    <div id="dataset-scope-notice" class="scope-notice" role="status" hidden>
+        Only the breast cancer network is served by the API. Other cancer-type options are shown for future scope; the data shown will remain breast-cancer-specific.
+    </div>
+
+    <main class="workbench-main" id="main-content">
+
+        <!-- ═══════════════════════════════════════════════════════════════
+             VIEW 1 — TARGET EXPLORER
+        ════════════════════════════════════════════════════════════════ -->
+        <div id="view-explorer" class="view-pane active" role="tabpanel" aria-labelledby="nav-explorer">
+            <div class="three-col-layout">
+
+                <!-- LEFT: Gene search + filter controls -->
+                <aside class="side-panel left-panel" aria-label="Gene browser controls">
+
+                    <section class="panel-section">
+                        <h2 class="section-label">Gene Search</h2>
+                        <div class="search-group">
+                            <div class="search-input-wrap">
+                                <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                                <input id="gene-search" type="search" list="gene-options" placeholder="e.g. BRCA1, TP53…" autocomplete="off" aria-label="Search for a gene in the network">
+                                <datalist id="gene-options"></datalist>
+                            </div>
+                            <button id="find-gene" class="btn btn-secondary" type="button">Find</button>
+                        </div>
+                        <p class="field-hint">Search the full graph (881 nodes). Gene must be in the STRING network.</p>
+                    </section>
+
+                    <section class="panel-section">
+                        <h2 class="section-label">Canvas Filter</h2>
+                        <div class="control-row">
+                            <label for="edge-threshold" class="control-label">
+                                Minimum STRING score
+                                <span class="mono-badge" id="edge-threshold-value">900</span>
+                            </label>
+                            <input id="edge-threshold" type="range" min="900" max="1000" step="10" value="900" class="range-slider" aria-label="Minimum STRING confidence threshold for displayed edges">
+                            <p class="field-hint">STRING combined score (900–1000). Higher values show only the most confident associations.</p>
+                        </div>
+                    </section>
+
+                    <section class="panel-section">
+                        <h2 class="section-label">Canvas View</h2>
+                        <div class="btn-toggle-group" role="group" aria-label="Network canvas scope">
+                            <button id="show-full-network" class="toggle-btn active" type="button">Seed subnetwork</button>
+                            <button id="show-neighborhood" class="toggle-btn" type="button" disabled>1-hop around selection</button>
+                        </div>
+                        <p class="field-hint">Initial view: 13 primary seeds and their four strongest one-hop partners each. Double-click a node to expand by one hop using the full loaded graph.</p>
+                    </section>
+
+                    <section class="panel-section">
+                        <h2 class="section-label">Canvas Tools</h2>
+                        <div class="tool-row">
+                            <button id="fit-network" class="btn btn-secondary btn-sm" type="button">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+                                Fit view
+                            </button>
+                            <button id="reset-node-layout" class="btn btn-secondary btn-sm" type="button" title="Clear saved node positions and let the graph settle again">
+                                Reset spread
+                            </button>
+                            <button id="export-svg-btn" class="btn btn-secondary btn-sm" type="button">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                                Export SVG
+                            </button>
+                        </div>
+                        <div class="cancer-type-row">
+                            <label for="cancer-type" class="control-label">Cancer type</label>
+                            <select id="cancer-type" class="select-input" aria-label="Select cancer type (only breast cancer data is available)">
+                                <option value="breast" selected>Breast Cancer</option>
+                                <option value="lung">Lung Cancer (not available)</option>
+                                <option value="prostate">Prostate Cancer (not available)</option>
+                                <option value="leukemia">Leukemia (not available)</option>
+                            </select>
+                        </div>
+                    </section>
+
+                    <section class="panel-section candidate-rail" aria-label="Candidate simulation pool">
+                        <h2 class="section-label">Candidate Pool</h2>
+                        <p id="candidate-pool-count" class="field-hint" aria-live="polite">Loading simulation pool…</p>
+                        <label class="candidate-coverage-label" for="candidate-coverage">Expression coverage</label>
+                        <select id="candidate-coverage" class="select-input" aria-label="Candidate pool expression coverage">
+                            <option value="imputed" selected>Imputed (881 genes)</option>
+                            <option value="observed">Observed (856 genes)</option>
+                        </select>
+                        <label class="candidate-filter"><input id="candidate-simulated-only" type="checkbox" checked> Simulated only</label>
+                        <a id="candidate-pool-download" class="candidate-download" href="/api/candidates/dev/pool.csv?coverage=imputed" download>Download pool CSV</a>
+                        <div id="candidate-pool-error" class="inline-error" role="alert" hidden></div>
+                        <div class="candidate-table-scroll">
+                            <table class="candidate-table" aria-label="Candidate simulation metrics">
+                                <thead><tr>
+                                    <th>Gene</th>
+                                    <th title="Network impact from the virtual knockout simulation">Network impact</th>
+                                    <th title="Percentile vs pool (n=122), using the stored pool distribution.">Rank percentile*</th>
+                                    <th title="Stability band vs pool (n=122), using the stored pool distribution.">Stability band*</th>
+                                </tr></thead>
+                                <tbody id="candidate-pool-rows"><tr><td colspan="4">Loading…</td></tr></tbody>
+                            </table>
+                        </div>
+                        <p class="candidate-footnote">* Rank percentile and stability band are relative to the stored simulated pool (n=122).</p>
+                    </section>
+
+                </aside>
+
+                <!-- CENTER: Network canvas -->
+                <section class="center-panel" aria-label="Gene association network canvas">
+                    <div id="network-container">
+                        <!-- floating controls overlay -->
+                        <div class="canvas-overlay-bar" id="canvas-overlay-bar">
+                            <span class="canvas-title">Gene Association Network</span>
+                            <span class="canvas-hint">Drag to spread nodes · positions stay saved</span>
+                            <div class="canvas-legend" id="canvas-legend-default" aria-label="Node color legend">
+                                <span class="legend-dot" style="background:#4a90d9"></span><span class="legend-txt">Normal</span>
+                                <span class="legend-dot" style="background:#ef4444"></span><span class="legend-txt">Selected</span>
+                            </div>
+                            <div class="canvas-legend" id="canvas-legend-rwr" hidden aria-label="RWR score legend">
+                                <span class="legend-txt">Inhibition (−Δr)</span>
+                                <span class="rwr-gradient" aria-hidden="true"></span>
+                                <span class="legend-txt">Activation (+Δr)</span>
+                            </div>
+                        </div>
+                        <div id="graph-status" class="graph-status" role="status" hidden></div>
+                        <svg id="network-svg" role="img" aria-label="Gene association network graph"></svg>
+
+                        <!-- post-RWR focus action -->
+                        <div id="rwr-focus-bar" class="rwr-focus-bar" hidden>
+                            <span class="focus-label">RWR complete.</span>
+                            <label for="rwr-top-k" class="focus-label">Show top</label>
+                            <input id="rwr-top-k" type="number" min="5" max="100" value="25" class="k-input" aria-label="Number of top response genes to display">
+                            <label for="rwr-top-k" class="focus-label">response genes</label>
+                            <button id="focus-top-rwr" class="btn btn-primary btn-sm" type="button">Focus canvas</button>
+                            <button id="reset-rwr-focus" class="btn btn-ghost btn-sm" type="button">Show seed view</button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- RIGHT: Selected gene evidence card -->
+                <aside class="side-panel right-panel" aria-label="Selected gene details">
+
+                    <section class="panel-section">
+                        <h2 class="section-label">Selected Gene</h2>
+                        <div class="gene-card" id="gene-card">
+                            <div class="gene-card-header">
+                                <span class="gene-card-symbol" id="gene-name">—</span>
+                                <span class="gene-card-badge" id="gene-seed-badge" hidden>Seed gene</span>
+                            </div>
+                            <dl class="gene-card-dl">
+                                <dt>Network degree</dt>
+                                <dd id="gene-degree">—</dd>
+                                <dt>Disease evidence score</dt>
+                                <dd id="gene-score">Not available</dd>
+                            </dl>
+                            <!-- RWR signed score (only visible after perturbation) -->
+                            <div id="gene-rwr-score" class="rwr-score-display" hidden></div>
+                            <p class="field-hint" id="gene-card-hint">Click any node on the canvas to view details.</p>
+                        </div>
+                    </section>
+
+                    <section class="panel-section" id="drug-anno-section" hidden>
+                        <h2 class="section-label">DGIdb Annotation</h2>
+                        <div id="drug-anno-card" class="anno-card"></div>
+                        <p class="field-hint">DGIdb interaction claims. Missing annotation = coverage absent, not undruggable.</p>
+                    </section>
+
+                    <section class="panel-section">
+                        <h2 class="section-label">Network Context</h2>
+                        <div class="context-grid" id="network-context-grid">
+                            <div class="ctx-item">
+                                <span class="ctx-value" id="ctx-canvas-nodes">—</span>
+                                <span class="ctx-label">Canvas nodes</span>
+                            </div>
+                            <div class="ctx-item">
+                                <span class="ctx-value" id="ctx-canvas-edges">—</span>
+                                <span class="ctx-label">Canvas edges</span>
+                            </div>
+                            <div class="ctx-item">
+                                <span class="ctx-value" id="ctx-graph-nodes">881</span>
+                                <span class="ctx-label">Full graph nodes</span>
+                            </div>
+                            <div class="ctx-item">
+                                <span class="ctx-value" id="ctx-graph-edges">9,681</span>
+                                <span class="ctx-label">Full graph edges</span>
+                            </div>
+                        </div>
+                        <p class="field-hint">Canvas is a filtered view. Full graph is always used for gene search and analysis.</p>
+                    </section>
+
+                    <section class="panel-section">
+                        <h2 class="section-label">Additional Analysis</h2>
+                        <div class="analysis-links">
+                            <button class="analysis-link-btn" data-goto="tol" type="button">Attack tolerance →</button>
+                            <button class="analysis-link-btn" data-goto="dgidb" type="button">DGIdb target annotations →</button>
+                            <button class="analysis-link-btn" data-goto="threshold" type="button">STRING threshold sensitivity →</button>
+                            <button class="analysis-link-btn" data-goto="cosmic" type="button">COSMIC benchmark →</button>
+                            <button class="analysis-link-btn" data-goto="expression" type="button">Structural vs. expression →</button>
+                        </div>
+                    </section>
+
+                </aside>
+            </div>
+
+            <!-- ANALYSIS DRAWERS (below graph, full-width) -->
+            <div class="analysis-drawer-area">
+
+                <!-- ATTACK TOLERANCE -->
+                <details class="analysis-drawer" id="drawer-tol">
+                    <summary class="drawer-summary">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+                        Attack Tolerance
+                    </summary>
+                    <div class="drawer-body">
+                        <div class="drawer-controls">
+                            <div class="btn-toggle-group" id="strategy-toggle" role="group" aria-label="Node removal strategy">
+                                <button class="toggle-btn active" data-strategy="degree"      type="button">Degree</button>
+                                <button class="toggle-btn"        data-strategy="betweenness" type="button">Betweenness</button>
+                                <button class="toggle-btn"        data-strategy="random"      type="button">Random</button>
+                            </div>
+                            <div class="btn-toggle-group" id="metric-toggle" role="group" aria-label="Y-axis metric">
+                                <button class="toggle-btn active" data-metric="efficiency"   type="button">Efficiency</button>
+                                <button class="toggle-btn"        data-metric="lcc_fraction" type="button">LCC Fraction</button>
+                            </div>
+                        </div>
+                        <div id="tol-loading" class="loading-state" hidden><span class="spinner" aria-hidden="true"></span>Computing attack tolerance…</div>
+                        <div id="tol-error"   class="error-banner"  hidden></div>
+                        <div id="tol-chart"   class="chart-area" style="min-height:320px;"></div>
+                        <p class="chart-caption">Targeted removal (degree/betweenness) degrades the network faster than random removal. Shaded band (random only) = mean ± 1 std across simulation trials.</p>
+                    </div>
+                </details>
+
+                <!-- DGIDB TARGET ANNOTATIONS -->
+                <details class="analysis-drawer" id="drawer-dgidb">
+                    <summary class="drawer-summary">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>
+                        DGIdb Target Annotations
+                    </summary>
+                    <div class="drawer-body">
+                        <div class="drawer-controls">
+                            <label class="control-label">Top N genes by weighted betweenness:
+                                <span class="mono-badge" id="topn-value">20</span>
+                            </label>
+                            <input type="range" id="topn-slider" min="5" max="34" value="20" step="1" class="range-slider" aria-label="Number of top genes to include in DGIdb analysis">
+                            <button id="btn-load-druggable" class="btn btn-primary btn-sm" type="button">Load analysis</button>
+                        </div>
+                        <div id="drug-loading" class="loading-state" hidden><span class="spinner" aria-hidden="true"></span>Loading DGIdb interaction evidence…</div>
+                        <div id="drug-error"   class="error-banner"  hidden></div>
+                        <div id="drug-methodology-note" class="methodology-note" hidden></div>
+                        <div id="drug-content" hidden>
+                            <div class="subtab-bar" role="tablist" aria-label="DGIdb result tabs">
+                                <button class="subtab active" id="subtab-druggable"    role="tab" data-target="drug-table-druggable">Genes with DGIdb claims <span class="subtab-badge" id="count-druggable">—</span></button>
+                                <button class="subtab"        id="subtab-open"         role="tab" data-target="drug-table-open">High centrality, no claims <span class="subtab-badge" id="count-open">—</span></button>
+                                <button class="subtab"        id="subtab-unannotated"  role="tab" data-target="drug-table-unannotated">Missing annotation <span class="subtab-badge" id="count-unannotated">—</span></button>
+                            </div>
+                            <div id="drug-table-druggable" class="subtab-panel"><div id="druggable-table-body"></div></div>
+                            <div id="drug-table-open"      class="subtab-panel" hidden>
+                                <div class="info-notice">These genes rank highly by sampled-source weighted betweenness but have no row in the imported DGIdb dataset. Missing annotation does not mean no known interaction.</div>
+                                <div id="open-table-body"></div>
+                            </div>
+                            <div id="drug-table-unannotated" class="subtab-panel" hidden>
+                                <div class="info-notice">These genes have no row in the DGIdb annotation file. Their interaction status is unknown.</div>
+                                <div id="unannotated-table-body"></div>
+                            </div>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- THRESHOLD SENSITIVITY -->
+                <details class="analysis-drawer" id="drawer-threshold">
+                    <summary class="drawer-summary">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                        STRING Threshold Sensitivity
+                    </summary>
+                    <div class="drawer-body">
+                        <div class="drawer-controls">
+                            <div class="btn-toggle-group" id="thresh-metric-toggle" role="group" aria-label="Threshold metric to display">
+                                <button class="toggle-btn active" data-tmetric="edge_count"  type="button">Edges</button>
+                                <button class="toggle-btn"        data-tmetric="node_count"  type="button">Nodes</button>
+                                <button class="toggle-btn"        data-tmetric="density"     type="button">Density</button>
+                                <button class="toggle-btn"        data-tmetric="mean_degree" type="button">Mean degree</button>
+                            </div>
+                        </div>
+                        <div id="thresh-loading" class="loading-state" hidden><span class="spinner" aria-hidden="true"></span>Loading threshold data…</div>
+                        <div id="thresh-error"   class="error-banner"  hidden></div>
+                        <div id="thresh-content" hidden>
+                            <div id="thresh-main-chart" class="chart-area" style="min-height:220px;"></div>
+                            <div class="two-col-grid">
+                                <div>
+                                    <p class="chart-section-label">Jaccard vs. shipping threshold (t=700)</p>
+                                    <div id="thresh-jaccard-chart" class="chart-area" style="min-height:180px;"></div>
+                                </div>
+                                <div>
+                                    <p class="chart-section-label">Threshold status table</p>
+                                    <div id="thresh-status-table"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- COSMIC BENCHMARK -->
+                <details class="analysis-drawer" id="drawer-cosmic">
+                    <summary class="drawer-summary">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+                        COSMIC Benchmark
+                    </summary>
+                    <div class="drawer-body">
+                        <div class="drawer-controls">
+                            <div class="btn-toggle-group" id="cosmic-metric-toggle" role="group" aria-label="COSMIC benchmark metric">
+                                <button class="toggle-btn active" data-cmetric="f1"        type="button">F1</button>
+                                <button class="toggle-btn"        data-cmetric="precision" type="button">Precision</button>
+                                <button class="toggle-btn"        data-cmetric="recall"    type="button">Recall</button>
+                            </div>
+                        </div>
+                        <div id="cosmic-loading" class="loading-state" hidden><span class="spinner" aria-hidden="true"></span>Loading COSMIC data…</div>
+                        <div id="cosmic-error"   class="error-banner"  hidden></div>
+                        <div id="cosmic-content" hidden>
+                            <div id="cosmic-methodology-note" class="methodology-note" hidden></div>
+                            <div id="cosmic-positives-bar" class="stat-row"></div>
+                            <div class="info-notice" style="margin-top:12px;">On this network, the three ranking methods converge because COSMIC-annotated genes cluster among the highest-degree hubs. Scores will diverge on a larger or less hub-dominated graph.</div>
+                            <div id="cosmic-chart" class="chart-area" style="min-height:300px;margin-top:16px;"></div>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- STRUCTURAL IMPORTANCE vs EXPRESSION -->
+                <details class="analysis-drawer" id="drawer-expression">
+                    <summary class="drawer-summary">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="9" r="5"/><circle cx="15" cy="15" r="5"/></svg>
+                        Structural Importance vs. TCGA Expression
+                    </summary>
+                    <div class="drawer-body">
+                        <div id="expression-loading" class="loading-state" hidden><span class="spinner" aria-hidden="true"></span>Computing structural-expression correlation…</div>
+                        <div id="expression-error"   class="error-banner"  hidden></div>
+                        <div id="expression-content" hidden>
+                            <div id="expression-methodology-note" class="methodology-note"></div>
+                            <div class="stat-row" id="expression-stats">
+                                <div class="stat-chip"><span class="stat-val" id="expression-rho">—</span><span class="stat-lbl">Spearman ρ</span></div>
+                                <div class="stat-chip"><span class="stat-val" id="expression-pvalue">—</span><span class="stat-lbl">p-value</span></div>
+                                <div class="stat-chip"><span class="stat-val" id="expression-gene-count">—</span><span class="stat-lbl">Genes compared</span></div>
+                            </div>
+                            <p class="field-hint" id="expression-interpretation"></p>
+                            <p class="field-hint" id="expression-raw-correlation"></p>
+                            <div id="expression-scatter" class="chart-area" style="min-height:380px;margin-top:16px;"></div>
+                        </div>
+                    </div>
+                </details>
+
+            </div><!-- /analysis-drawer-area -->
+        </div><!-- /view-explorer -->
+
+
+        <!-- ═══════════════════════════════════════════════════════════════
+             VIEW 2 — PERTURBATION SIMULATOR
+        ════════════════════════════════════════════════════════════════ -->
+        <div id="view-perturb" class="view-pane" role="tabpanel" aria-labelledby="nav-perturb" hidden>
+            <div class="three-col-layout full-height">
+
+                <!-- LEFT: Perturbation controls -->
+                <aside class="side-panel left-panel" aria-label="Perturbation controls">
+
+                    <section class="panel-section">
+                        <h2 class="section-label">Target Gene</h2>
+                        <div class="search-group">
+                            <div class="search-input-wrap">
+                                <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                                <input id="perturb-gene-search" type="search" list="gene-options-p" placeholder="e.g. TP53, BRCA1…" autocomplete="off" aria-label="Search for a gene to perturb">
+                                <datalist id="gene-options-p"></datalist>
+                            </div>
+                        </div>
+                        <div class="selected-gene-pill" id="selected-gene-pill" aria-live="polite">
+                            <span id="perturb-selected-gene">No gene selected</span>
+                            <span class="degree-tag" id="perturb-selected-degree" hidden></span>
+                        </div>
+                    </section>
+
+                    <section class="panel-section">
+                        <h2 class="section-label">Perturbation Type</h2>
+                        <div class="btn-toggle-group vertical" id="perturb-type-toggle" role="group" aria-label="Choose perturbation type">
+                            <button class="toggle-btn" data-type="knockout"      type="button">
+                                <strong>Knockout</strong>
+                                <span class="toggle-desc">Structural: removes node from graph copy; reports ΔE%, LCC changes</span>
+                            </button>
+                            <button class="toggle-btn active" data-type="inhibition"   type="button">
+                                <strong>Inhibition</strong>
+                                <span class="toggle-desc">Differential RWR: signed Δr on fixed graph, negative sign</span>
+                            </button>
+                            <button class="toggle-btn" data-type="overexpression" type="button">
+                                <strong>Overexpression</strong>
+                                <span class="toggle-desc">Differential RWR: signed Δr on fixed graph, positive sign</span>
+                            </button>
+                        </div>
+                    </section>
+
+                    <section class="panel-section" id="strength-section">
+                        <h2 class="section-label">Signal Scale</h2>
+                        <div class="slider-row">
+                            <input type="range" id="strength-slider" min="0" max="100" value="50" class="range-slider" aria-label="Signal scale strength (0–100%)">
+                            <span class="mono-badge" id="slider-value">50%</span>
+                        </div>
+                        <p class="field-hint">Scales the propagated score only. Gene ranking is unchanged by positive scalar strength (ranking_strength_invariant=true). Not a biological dose.</p>
+                    </section>
+
+                    <section class="panel-section" id="synergy-section" hidden>
+                        <h2 class="section-label">Two-Gene Synergy <span class="beta-tag">β</span></h2>
+                        <div class="search-group">
+                            <div class="search-input-wrap">
+                                <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                                <input id="synergy-gene-b" type="search" list="gene-options-p2" placeholder="Second gene…" autocomplete="off" aria-label="Second gene for combinatorial synergy analysis">
+                                <datalist id="gene-options-p2"></datalist>
+                            </div>
+                        </div>
+                        <p class="field-hint">Computes Synergy(i) = Δr_(a+b)(i) − [Δr_a(i) + Δr_b(i)]. Mathematical non-additivity under the restart-seed model — not synthetic lethality evidence.</p>
+                        <label class="checkbox-row">
+                            <input type="checkbox" id="enable-synergy" aria-label="Enable two-gene synergy analysis">
+                            Enable synergy analysis
+                        </label>
+                    </section>
+
+                    <div class="action-group">
+                        <button id="btn-simulate" class="btn btn-primary" type="button" disabled>Run perturbation</button>
+                        <button id="btn-reset"    class="btn btn-outline"  type="button">Reset</button>
+                        <p id="simulate-error" class="inline-error" hidden></p>
+                    </div>
+
+                    <div class="canvas-tools-mini">
+                        <button id="fit-network-p" class="btn btn-ghost btn-sm" type="button">Fit view</button>
+                        <button id="show-full-network-p" class="btn btn-ghost btn-sm" type="button">Seed view</button>
+                    </div>
+
+                </aside>
+
+                <!-- CENTER: D3 canvas (shared with explorer, kept alive) -->
+                <section class="center-panel" aria-label="Perturbation network canvas">
+                    <div id="network-container-p" class="network-container-proxy">
+                        <!-- The actual SVG (#network-svg) lives in view-explorer's #network-container.
+                             We move it here when this view is active and return it when switching back. -->
+                        <div id="perturb-canvas-host"></div>
+                        <div id="perturb-status" class="graph-status" role="status" hidden></div>
+                        <div id="perturb-running-banner" class="running-banner" hidden>
+                            <span class="spinner" aria-hidden="true"></span>
+                            Running…
+                        </div>
+                    </div>
+                </section>
+
+                <!-- RIGHT: Results panel -->
+                <aside class="side-panel right-panel results-panel" aria-label="Perturbation results">
+
+                    <section class="panel-section">
+                        <h2 class="section-label" id="results-title">Results</h2>
+                        <p class="empty-hint" id="results-empty-hint">Run a perturbation to view results.</p>
+
+                        <!-- Knockout metrics -->
+                        <div id="knockout-results" hidden>
+                            <div class="metrics-grid">
+                                <div class="metric-card">
+                                    <span class="metric-label">Baseline efficiency</span>
+                                    <span class="metric-val" id="ko-baseline">—</span>
+                                </div>
+                                <div class="metric-card">
+                                    <span class="metric-label">Post-knockout efficiency</span>
+                                    <span class="metric-val" id="ko-perturbed">—</span>
+                                </div>
+                                <div class="metric-card accent-card">
+                                    <span class="metric-label">ΔE%</span>
+                                    <span class="metric-val" id="ko-delta">—</span>
+                                </div>
+                                <div class="metric-card accent-card">
+                                    <span class="metric-label">Impact score</span>
+                                    <span class="metric-val" id="ko-impact">—</span>
+                                </div>
+                                <div class="metric-card span-2">
+                                    <span class="metric-label">Components after knockout</span>
+                                    <span class="metric-val" id="ko-components">—</span>
+                                </div>
+                                <div class="metric-card span-2">
+                                    <span class="metric-label">Largest component</span>
+                                    <span class="metric-val" id="ko-lcc">—</span>
+                                </div>
+                            </div>
+                            <p class="field-hint" id="ko-note"></p>
+                        </div>
+
+                        <!-- RWR metrics -->
+                        <div id="rwr-results" hidden>
+                            <div class="metrics-grid">
+                                <div class="metric-card span-2">
+                                    <span class="metric-label">Target gene</span>
+                                    <span class="metric-val mono" id="rwr-target">—</span>
+                                </div>
+                                <div class="metric-card">
+                                    <span class="metric-label">Perturbation</span>
+                                    <span class="metric-val" id="rwr-type">—</span>
+                                </div>
+                                <div class="metric-card">
+                                    <span class="metric-label">Convergence iterations</span>
+                                    <span class="metric-val mono" id="rwr-iterations">—</span>
+                                </div>
+                                <div class="metric-card">
+                                    <span class="metric-label">Signal scale</span>
+                                    <span class="metric-val" id="rwr-strength">—</span>
+                                </div>
+                                <div class="metric-card">
+                                    <span class="metric-label">α (restart prob.)</span>
+                                    <span class="metric-val mono" id="rwr-alpha">0.85</span>
+                                </div>
+                            </div>
+                            <p class="field-hint">Signed Δr = strength × [r_pert(i) − r_base(i)]. Scores are topological proximity shifts, not biological response predictions.</p>
+                        </div>
+
+                        <!-- Synergy metrics -->
+                        <div id="synergy-results" hidden>
+                            <div class="metrics-grid">
+                                <div class="metric-card span-2">
+                                    <span class="metric-label">Gene pair</span>
+                                    <span class="metric-val mono" id="syn-pair">—</span>
+                                </div>
+                            </div>
+                            <p class="field-hint">Synergy(i) = Δr_(a+b)(i) − Δr_a(i) − Δr_b(i). Model-derived non-additivity. Not synthetic lethality evidence.</p>
+                        </div>
+                    </section>
+
+                    <section class="panel-section" id="impact-section" hidden>
+                        <h2 class="section-label" id="impact-chart-title">Top Impacted Genes</h2>
+                        <div id="impact-chart-container" class="chart-area-sm"></div>
+                    </section>
+
+                </aside>
+            </div>
+        </div><!-- /view-perturb -->
+
+
+        <!-- ═══════════════════════════════════════════════════════════════
+             VIEW 3 — DEPMAP BENCHMARK
+        ════════════════════════════════════════════════════════════════ -->
+        <div id="view-depmap" class="view-pane" role="tabpanel" aria-labelledby="nav-depmap" hidden>
+            <div class="analysis-layout">
+
+                <aside class="analysis-sidebar" aria-label="DepMap benchmark description">
+                    <section class="panel-section">
+                        <h2 class="section-label">Benchmark design</h2>
+                        <div class="info-card">
+                            <p>Predictor: absolute global-efficiency change (%) after virtual node deletion (GenX knockout impact).</p>
+                            <p>Outcome: −median Chronos gene-effect score across represented breast cancer models (higher = stronger dependency under this sign convention).</p>
+                            <p>Cohort: DepMap Public 26Q1. Genes required ≥10 finite model values. Missing values not imputed.</p>
+                        </div>
+                    </section>
+                    <section class="panel-section">
+                        <h2 class="section-label">Interpretation</h2>
+                        <div class="info-card">
+                            <p>This is a frozen retrospective association, not a trained prediction model or clinical result. A near-zero association means this topological metric did not rank gene dependency in this cohort. See the validation summary for cohort, missingness, and protocol details.</p>
+                        </div>
+                    </section>
+                </aside>
+
+                <section class="analysis-main" aria-label="DepMap validation results">
+                    <div id="depmap-loading" class="loading-state" hidden><span class="spinner" aria-hidden="true"></span>Loading frozen DepMap benchmark…</div>
+                    <div id="depmap-error"   class="error-banner"  hidden></div>
+                    <div id="depmap-content" hidden>
+                        <div id="depmap-methodology" class="methodology-note"></div>
+
+                        <div class="stat-row" id="depmap-stats">
+                            <div class="stat-chip"><span class="stat-val" id="depmap-rho">—</span><span class="stat-lbl">GenX Spearman ρ</span></div>
+                            <div class="stat-chip"><span class="stat-val" id="depmap-ci">—</span><span class="stat-lbl">95% bootstrap CI</span></div>
+                            <div class="stat-chip"><span class="stat-val" id="depmap-degree-rho">—</span><span class="stat-lbl">Degree baseline ρ</span></div>
+                            <div class="stat-chip"><span class="stat-val" id="depmap-target-count">—</span><span class="stat-lbl">Genes compared</span></div>
+                        </div>
+                        <p class="field-hint" id="depmap-pvalues"></p>
+
+                        <div class="section-divider"></div>
+
+                        <div class="chart-header-row">
+                            <div>
+                                <span class="chart-title">GenX knockout impact vs. DepMap dependency</span>
+                                <span class="chart-subtitle">Frozen DepMap Public 26Q1 breast cohort — one point per eligible gene</span>
+                            </div>
+                        </div>
+                        <div id="depmap-scatter" class="chart-area" style="min-height:420px;"></div>
+
+                        <details class="sensitivity-details">
+                            <summary>Sensitivity analyses</summary>
+                            <div class="table-scroll">
+                                <table class="data-table">
+                                    <thead><tr><th>Analysis</th><th>Genes (N)</th><th>Spearman ρ</th><th>p-value</th></tr></thead>
+                                    <tbody id="depmap-sensitivity-rows"></tbody>
+                                </table>
+                            </div>
+                            <p class="field-hint">Sensitivity rows are descriptive checks of the same frozen target set; they do not replace the prespecified primary result.</p>
+                        </details>
+
+                        <p class="field-hint" id="depmap-cohort-counts"></p>
+                    </div>
+                </section>
+            </div>
+        </div><!-- /view-depmap -->
+
+    </main>
+</div><!-- /app-shell -->
+
+<!-- Shared tooltip -->
+<div id="node-tooltip" class="node-tooltip" role="tooltip" aria-hidden="true"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
