@@ -76,3 +76,18 @@ backend/data/raw/string/
 *.pem
 *.key
 backend/data/private/
+
+# Generated candidate simulation outputs (rebuild with backend/pipeline/build_candidate_table.py)
+backend/data/analysis_outputs/candidate_table_*.csv
+backend/data/analysis_outputs/candidate_table_*.jsonl
+backend/data/analysis_outputs/*.checkpoint.jsonl
+backend/data/analysis_outputs/candidate_sample*.csv
+
+# Generated candidate tables, checkpoints, sample outputs, and local auth/test state
+backend/data/analysis_outputs/candidate_table_*.csv
+backend/data/analysis_outputs/candidate_table_*.jsonl
+backend/data/analysis_outputs/*.checkpoint.jsonl
+backend/data/analysis_outputs/*sample*.csv
+backend/.auth-dev/
+backend/.pytest-*/
+.pytest-backend-*/
