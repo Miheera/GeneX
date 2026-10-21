@@ -718,14 +718,14 @@ body {
 
 .sim-full-network {
     position: absolute;
-    top: 66px;
+    top: 112px;
     right: 14px;
     z-index: 6;
 }
 
 #sim-full-network-warning {
     position: absolute;
-    top: 62px;
+    top: 112px;
     left: 12px;
     right: 164px;
     z-index: 6;
@@ -793,6 +793,7 @@ body {
     background: linear-gradient(90deg, #2166ac, #f7f7f7 50%, #b2182b);
     flex-shrink: 0;
 }
+.rwr-reset-colors { pointer-events: auto; }
 
 /* Graph status */
 .graph-status {

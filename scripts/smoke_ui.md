@@ -14,13 +14,15 @@ Use the local development server at `http://127.0.0.1:8002/` and a configured de
 
 ## Latest run — 2026-10-21
 
+Rerun after Step 3b. Existing development session was authenticated; all checklist interactions below were repeated in the browser. Inhibition, knockout, candidate simulation, and coverage switch passed. The reset-colour control was also checked manually. A pre-fix reset click raised `ReferenceError: showElem is not defined`; after importing `showElem`, a fresh reload, inhibition run, and reset click passed with the RWR legend hidden and the default legend restored. No new console errors appeared after that reload.
+
 | Check | Result | Notes |
 | --- | --- | --- |
 | Login | PASS | Signed in successfully. |
 | Discover loads | PASS | Focused network rendered 38 nodes; no console errors. |
-| Run a gene | PASS | Candidate row updated and remained updated after refresh. |
-| Switch coverage | PASS | Observed/imputed graph counts changed between 856 and 881 nodes. |
-| Run inhibition | PASS | BRCA1 signed RWR results rendered. |
-| Run knockout | PASS | BRCA1 knockout metrics rendered. |
+| Run a gene | PASS | Unsimmulated row completed; simulated count advanced from 128 to 129. |
+| Switch coverage | PASS | Observed (856 genes) and imputed (881 genes) modes loaded. |
+| Run inhibition | PASS | BRCA1 signed RWR results rendered; reset-colour control restored default colours. |
+| Run knockout | PASS | BRCA1 knockout metrics rendered (ΔE −0.169%, impact 0.1700). |
 | Run synergy | PASS | BRCA1 + TP53 synergy scores rendered. |
 

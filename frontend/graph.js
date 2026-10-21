@@ -1,5 +1,5 @@
 import { state, persistNodePositions } from './store.js';
-import { API_BASE, apiFetch, setElem, showError, showTooltip, moveTooltip, hideTooltip, fmt, hideElem } from './api.js';
+import { API_BASE, apiFetch, setElem, showElem, showError, showTooltip, moveTooltip, hideTooltip, fmt, hideElem } from './api.js';
 
 /* ═══════════════════════════════════════════════════════════════════
    GRAPH LOADING & FILTERING
@@ -506,6 +506,14 @@ export function recolorNodes() {
     state.nodeSel.transition().duration(400).attr('fill', d => nodeColor(d));
 }
 
+export function resetRwrColors(simulatorCanvas = false) {
+    state.lastRwrScores = null;
+    state.rwrFocusActive = false;
+    recolorNodes();
+    showElem(simulatorCanvas ? 'canvas-legend-default-p' : 'canvas-legend-default');
+    hideElem(simulatorCanvas ? 'canvas-legend-rwr-p' : 'canvas-legend-rwr');
+}
+
 export function selectNode(id) {
     state.selectedNodeId = id;
     state.selectedGene = id;
@@ -731,6 +739,8 @@ export function setupNetworkControls() {
     // RWR focus bar
     document.getElementById('focus-top-rwr')?.addEventListener('click', focusTopRwrGenes);
     document.getElementById('focus-top-rwr-p')?.addEventListener('click', focusTopRwrGenes);
+    document.getElementById('reset-rwr-colors')?.addEventListener('click', resetRwrColors);
+    document.getElementById('reset-rwr-colors-p')?.addEventListener('click', () => resetRwrColors(true));
     document.getElementById('reset-rwr-focus')?.addEventListener('click', () => {
         state.rwrFocusActive = false;
         hideElem('rwr-focus-bar');

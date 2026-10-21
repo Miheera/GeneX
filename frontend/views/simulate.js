@@ -94,6 +94,8 @@ export function resetPerturbation() {
     // Reset explorer canvas legend
     showElem('canvas-legend-default');
     hideElem('canvas-legend-rwr');
+    showElem('canvas-legend-default-p');
+    hideElem('canvas-legend-rwr-p');
 }
 
 export async function runPerturbation() {
@@ -195,9 +197,10 @@ export function displayRwrResults(data) {
     showElem(state.activeCanvasSvgId === 'network-svg-p' ? 'rwr-focus-bar-p' : 'rwr-focus-bar');
     requestAnimationFrame(() => fitGenxNetwork?.());
 
-    // Update canvas legend
-    showElem('canvas-legend-rwr');
-    hideElem('canvas-legend-default');
+    // Update the legend belonging to the active view's canvas.
+    const simulatorCanvas = state.activeCanvasSvgId === 'network-svg-p';
+    showElem(simulatorCanvas ? 'canvas-legend-rwr-p' : 'canvas-legend-rwr');
+    hideElem(simulatorCanvas ? 'canvas-legend-default-p' : 'canvas-legend-default');
 }
 
 export function applyRwrColoring() {
