@@ -1,0 +1,4 @@
+threshold,status,error_message,node_count,edge_count,mean_degree,density,n_connected_components,is_fully_connected,processed_graph_csv
+600,success,,5,4,1.6,0.4,1,True,D:\GenX\.pytest-auth-fullfinal\test_threshold_sweep_outputs_m0\data\processed\sweep\breast_cancer_graph_t600.csv
+700,success,,4,3,1.5,0.5,1,True,D:\GenX\.pytest-auth-fullfinal\test_threshold_sweep_outputs_m0\data\processed\sweep\breast_cancer_graph_t700.csv
+800,success,,3,2,1.3333333333333333,0.6666666666666666,1,True,D:\GenX\.pytest-auth-fullfinal\test_threshold_sweep_outputs_m0\data\processed\sweep\breast_cancer_graph_t800.csv

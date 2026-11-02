@@ -1,5 +1,7 @@
 from __future__ import annotations
-from typing import List, Literal, Dict
+
+from typing import Dict, List, Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 SCOPE_FRAMING = (
@@ -8,30 +10,39 @@ SCOPE_FRAMING = (
     "downstream wet-lab validation, rather than serving as clinical diagnostic predictors."
 )
 
+
+class SignupRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    email: str = Field(..., min_length=5, max_length=254)
+    institution: str | None = Field(None, max_length=160)
+    password: str = Field(..., min_length=12, max_length=256)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=254)
+    password: str = Field(..., min_length=1, max_length=256)
+    remember_me: bool = True
+
+
+class EmailRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(..., min_length=20, max_length=256)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=20, max_length=256)
+    newPassword: str = Field(..., min_length=12, max_length=256)
+
+
 class NodeModel(BaseModel):
     id: str
     label: str
     degree: int
     disease_score: float | None = None
-    expression_source: str | None = None
 
-class AccountRequest(BaseModel):
-    institution: str = Field(..., min_length=2, max_length=160)
-    email: str = Field(..., min_length=5, max_length=254)
-    password: str = Field(..., min_length=12, max_length=256)
-
-class LoginRequest(BaseModel):
-    email: str = Field(..., min_length=5, max_length=254)
-    password: str = Field(..., min_length=1, max_length=256)
-
-class AuthUser(BaseModel):
-    id: int
-    institution: str
-    email: str
-
-class AuthResponse(BaseModel):
-    user: AuthUser
-    email_verified: bool = False
 
 class EdgeModel(BaseModel):
     source: str
@@ -39,12 +50,11 @@ class EdgeModel(BaseModel):
     weight: float
     tissue_weight: float | None = None
 
+
 class GraphResponse(BaseModel):
     nodes: List[NodeModel]
     edges: List[EdgeModel]
-    expression_coverage_mode: str | None = None
-    expression_observed_count: int | None = None
-    expression_imputed_count: int | None = None
+    expression_provenance: dict[str, object] = Field(default_factory=dict)
     scope_framing: str = SCOPE_FRAMING
 
 
@@ -57,25 +67,25 @@ class CandidateRowModel(BaseModel):
     rwr_total_abs_delta: float | None = None
     rwr_total_abs_delta_with_self: float | None = None
     rwr_self_abs_delta: float | None = None
-    rwr_n_shifted: int | None = Field(None, description="Secondary breadth count: maximum across the nine cells of non-self genes shifted by at least 1% of the target's cell-specific non-self maximum.")
+    rwr_n_shifted: int | None = None
     rwr_n_shifted_1e4_max: int | None = None
     rwr_n_shifted_5pct_max: int | None = None
     rwr_n_shifted_10pct_max: int | None = None
-    rwr_participation_ratio_mean: float | None = Field(None, title="Connectivity tracking",
-        description="Supplemental effective participation ratio averaged across the nine RWR cells; tracks how broadly diffusion is distributed across connected nodes.")
+    rwr_participation_ratio_mean: float | None = None
     rwr_participation_ratio_std: float | None = None
-    rank_pct_mean: float | None = Field(None, title="Pool-relative ensemble rank percentile", description="Computed only for simulated pool genes. Mean rank percentile across nine cells, ranked among the selected pool, not all graph nodes.")
-    rank_pct_std: float | None = Field(None, description="Across-cell standard deviation of pool-relative rank percentiles.")
-    rwr_total_abs_delta_degree_resid_pct: float | None = Field(None, title="Pool-relative degree-adjusted RWR percentile", description="Residual percentile calculated within the simulated pool only.")
-    impact_score_degree_resid_pct: float | None = Field(None, title="Pool-relative degree-adjusted knockout percentile", description="Residual percentile calculated within the simulated pool only.")
-    rank_pct_mean_degree_resid_pct: float | None = Field(None, title="Pool-relative degree-adjusted rank percentile", description="Residual percentile calculated within the simulated pool only.")
-    tsi_target: float | None = Field(None, description="Pool-relative ensemble top-5% rank consistency: fraction of nine cells in which this target is among the top 5% of simulated pool genes.")
-    tsi_band: Literal["high", "medium", "low"] | None = Field(None, description="Pool-relative rank-consistency band: high >=8/9, medium 5-7/9, low <5/9.")
+    rank_pct_mean: float | None = None
+    rank_pct_std: float | None = None
+    rwr_total_abs_delta_degree_resid_pct: float | None = None
+    impact_score_degree_resid_pct: float | None = None
+    rank_pct_mean_degree_resid_pct: float | None = None
+    tsi_target: float | None = None
+    tsi_band: Literal["high", "medium", "low"] | None = None
     median_tpm: float | None = None
-    expression_source: str
-    n_interactions: int
-    drug_names: List[str]
-    has_approved_drug: bool
+    has_observed_expression: bool = True
+    expression_source: str = "observed"
+    n_interactions: int = 0
+    drug_names: List[str] = Field(default_factory=list)
+    has_approved_drug: bool = False
     top50_signed_response_genes: List[Dict[str, float | str]] | None = None
     degree: int = 0
     network_centrality: float = 0.0
@@ -86,39 +96,42 @@ class CandidateRowModel(BaseModel):
 
 
 class CandidateTableResponse(BaseModel):
-    coverage: Literal["observed", "imputed"]
     cancer: str = "breast"
     count: int
+    pool_count: int | None = None
     rows: List[CandidateRowModel]
     simulation_scope: str = Field(
-        default="Simulation-only metrics, rank percentiles, degree-residualized percentiles, and TSI are calculated only for the configured simulation pool. Pool ranks/TSI are relative to that pool, not the full graph.",
-        description="Explains the selected simulation cohort used for pool-relative statistics.",
+        default="Simulation-only metrics, rank percentiles, degree-residualized percentiles, and TSI are calculated only for the configured simulation pool. Pool ranks/TSI are relative to that pool, not the full graph."
     )
     scope_framing: str = SCOPE_FRAMING
 
 
 class CandidateDossierResponse(CandidateRowModel):
-    coverage: Literal["observed", "imputed"]
     cancer: str = "breast"
     simulation_scope: str = "Rank percentiles and TSI are pool-relative. One-off simulations outside the configured pool leave these statistics null."
     scope_framing: str = SCOPE_FRAMING
 
+
 class PerturbRequest(BaseModel):
+    cancer: str = "breast"
     gene_id: str = Field(..., description="Gene symbol to perturb")
     perturbation_type: Literal["knockout", "inhibition", "overexpression"]
     strength: float = Field(default=0.5, ge=0.0, le=1.0)
+    include_stability: bool = True
 
     @field_validator("gene_id")
     @classmethod
-    def gene_id_must_not_be_empty(cls, v: str) -> str:
-        if not v.strip():
+    def gene_id_must_not_be_empty(cls, value: str) -> str:
+        if not value.strip():
             raise ValueError("gene_id must not be empty")
-        return v.strip()
+        return value.strip()
+
 
 class ImpactedGene(BaseModel):
     gene: str
     delta_bc: float
     direction: Literal["gain", "loss"]
+
 
 class PerturbResponse(BaseModel):
     experiment_type: str = "virtual_topological_knockout"
@@ -139,6 +152,7 @@ class PerturbResponse(BaseModel):
     approximation_method: str
     scope_framing: str = SCOPE_FRAMING
 
+
 class PropagatedGene(BaseModel):
     gene: str
     rank: int
@@ -146,6 +160,7 @@ class PropagatedGene(BaseModel):
     absolute_score: float
     delta_r: float | None = None
     stability_index: float | None = None
+
 
 class PropagationResponse(BaseModel):
     target_gene: str
@@ -166,20 +181,40 @@ class PropagationResponse(BaseModel):
 
 
 class SynergyRequest(BaseModel):
-    """Request body for POST /api/synergy.
-
-    Computes Synergy(i) = Δr_(a+b)(i) − Δr_a(i) − Δr_b(i) using the
-    confidence-weighted RWR model on the fixed breast-cancer graph.
-    This is model-derived non-additivity, not synthetic lethality evidence.
-    """
+    cancer: str = "breast"
     gene_a: str = Field(..., description="First gene symbol")
     gene_b: str = Field(..., description="Second gene symbol (must differ from gene_a)")
-    top_n:  int = Field(default=20, ge=1, le=100, description="Number of top-ranked genes to return")
+    top_n: int = Field(default=20, ge=1, le=100)
 
     @field_validator("gene_a", "gene_b")
     @classmethod
-    def gene_must_not_be_empty(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
+    def gene_must_not_be_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
             raise ValueError("Gene symbol must not be empty")
-        return v
+        return value
+
+
+class PathwayEnrichmentRequest(BaseModel):
+    genes: List[str] = Field(..., min_length=1, max_length=1000)
+    cancer: str = "breast"
+    analysis_type: Literal["knockout", "rwr", "synergy"] = "knockout"
+    context: str | None = Field(None, max_length=240)
+
+    @field_validator("genes")
+    @classmethod
+    def normalize_genes(cls, genes: list[str]) -> list[str]:
+        normalized = list(dict.fromkeys(gene.strip().upper() for gene in genes if gene.strip()))
+        if not normalized:
+            raise ValueError("genes must contain at least one non-empty gene symbol")
+        return normalized
+
+
+class DossierPdfRequest(BaseModel):
+    gene: str = Field(..., min_length=1, max_length=32)
+    cancer: str = "breast"
+
+    @field_validator("gene")
+    @classmethod
+    def normalize_gene(cls, gene: str) -> str:
+        return gene.strip().upper()

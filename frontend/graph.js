@@ -1,33 +1,47 @@
 import { state, persistNodePositions } from './store.js';
+import { get as getApp, getUserScopedValue, subscribe } from './state.js';
 import { API_BASE, apiFetch, setElem, showElem, showError, showTooltip, moveTooltip, hideTooltip, fmt, hideElem } from './api.js';
 
 /* ═══════════════════════════════════════════════════════════════════
    GRAPH LOADING & FILTERING
 ═══════════════════════════════════════════════════════════════════ */
-export async function loadGraph(cancerKey = 'breast_cancer', coverage = state.candidateCoverage) {
+let graphRequestId = 0;
+
+subscribe('candidateRows', rows => {
+    const seeds = (Array.isArray(rows) ? rows : [])
+        .filter(row => row?.is_seed && row.gene_symbol)
+        .map(row => row.gene_symbol);
+    state.SEED_GENES = seeds;
+    if (seeds.length && state.fullGraphData && state.cancerType === getApp('activeCancer')) {
+        if (state.activeView === 'perturb') renderSimulationCanvas();
+        else renderSeedView();
+    }
+});
+
+export async function loadGraph(cancerKey = 'breast') {
+    const requestId = ++graphRequestId;
     const statusEl = document.getElementById('graph-status');
-    statusEl.textContent = 'Loading graph…';
-    statusEl.hidden = false;
+    // Do not leave the previous cohort's graph visible while a new cohort is loading.
+    state.fullGraphData = null;
+    state.canvasGraphData = { nodes: [], links: [] };
+    ['network-svg', 'network-svg-p'].forEach(id => {
+        const svg = document.getElementById(id);
+        if (svg) d3.select(svg).selectAll('*').remove();
+    });
+    ['stat-nodes', 'ctx-graph-nodes', 'sim-graph-node-count', 'seed-graph-node-count'].forEach(id => setElem(id, 'Loading…'));
+    ['stat-edges', 'ctx-graph-edges'].forEach(id => setElem(id, 'Loading…'));
+    if (statusEl) { statusEl.textContent = `Loading ${cancerKey} graph…`; statusEl.hidden = false; }
 
     try {
-        const [res, configRes] = await Promise.all([
-            apiFetch(`${API_BASE}/api/graph/${cancerKey}?coverage=${encodeURIComponent(coverage)}`),
-            apiFetch(`${API_BASE}/api/config/seeds`),
-        ]);
+        const configPromise = apiFetch(`${API_BASE}/api/config/seeds?cancer=${encodeURIComponent(cancerKey)}`)
+            .then(async response => response.ok ? response.json() : null)
+            .catch(() => null);
+        const res = await apiFetch(`${API_BASE}/api/graph/${encodeURIComponent(cancerKey)}`);
+        if (requestId !== graphRequestId) return;
         if (!res.ok) throw new Error(`Server returned HTTP ${res.status}`);
-        if (configRes.ok) {
-            const config = await configRes.json();
-            if (Array.isArray(config.seed_genes) && config.seed_genes.length) {
-                state.SEED_GENES = config.seed_genes;
-            }
-            if (Number.isFinite(+config.min_confidence_score)) {
-                state.DEFAULT_THRESHOLD = +config.min_confidence_score;
-                state.edgeThreshold = state.DEFAULT_THRESHOLD;
-                const slider = document.getElementById('edge-threshold');
-                if (slider) slider.value = String(state.DEFAULT_THRESHOLD);
-            }
-        }
-        state.fullGraphData = await res.json();
+        const graphData = await res.json();
+        if (requestId !== graphRequestId) return;
+        state.fullGraphData = graphData;
         state.cancerType = cancerKey;
         // Normalise: backend uses 'edges', D3 helpers expect 'links'
         if (!state.fullGraphData.links && state.fullGraphData.edges) {
@@ -51,11 +65,33 @@ export async function loadGraph(cancerKey = 'breast_cancer', coverage = state.ca
         // Render seed view
         if (state.activeView === 'perturb') renderSimulationCanvas();
         else renderSeedView();
-        statusEl.hidden = true;
+        if (statusEl) statusEl.hidden = true;
+
+        void configPromise.then(config => {
+            if (requestId !== graphRequestId || !config) return;
+            if (Array.isArray(config.seed_genes) && config.seed_genes.length) state.SEED_GENES = config.seed_genes;
+            if (Number.isFinite(+config.min_confidence_score)) {
+                state.DEFAULT_THRESHOLD = +config.min_confidence_score;
+                state.edgeThreshold = state.DEFAULT_THRESHOLD;
+                const slider = document.getElementById('edge-threshold');
+                if (slider) slider.value = String(state.DEFAULT_THRESHOLD);
+            }
+            if (state.fullGraphData && state.cancerType === cancerKey) {
+                if (state.activeView === 'perturb') renderSimulationCanvas();
+                else renderSeedView();
+            }
+        });
 
     } catch(err) {
-        statusEl.textContent = `Error loading network: ${err.message}`;
-        console.error('Graph load error:', err);
+        if (requestId !== graphRequestId) return;
+        state.fullGraphData = null;
+        state.canvasGraphData = { nodes: [], links: [] };
+        setElem('stat-nodes', '—');
+        setElem('stat-edges', '—');
+        ['ctx-graph-nodes', 'sim-graph-node-count', 'seed-graph-node-count', 'ctx-graph-edges'].forEach(id => setElem(id, '—'));
+        if (statusEl) statusEl.textContent = `Error loading ${cancerKey} network: ${err.message}`;
+        console.error('CRITICAL GENX FRONTEND CRASH: graph loading failed', cancerKey, err);
+        console.trace(err);
     }
 }
 
@@ -99,16 +135,30 @@ export function edgePassesThreshold(link, threshold = state.edgeThreshold) {
 export function filterPrimarySeedSubnetwork(fullGraphData) {
     if (!fullGraphData) return { nodes: [], links: [] };
     const { nodes, links } = fullGraphData;
-    const seedSet = new Set(state.SEED_GENES);
+    const geneKey = value => String(value ?? '').trim().toUpperCase();
+    const nodeKey = node => geneKey(node?.id || node?.label || node?.gene_symbol || node?.symbol);
+    const seedSet = new Set(state.SEED_GENES.map(geneKey));
+    const idByGene = new Map(nodes.map(node => [nodeKey(node), node.id]));
+    const matchedSeeds = new Set([...seedSet].map(seed => idByGene.get(seed)).filter(Boolean));
     // Limit the overview to the strongest four 1-hop partners per seed. The
     // full graph remains available for search and on-demand neighborhood views.
     const seedLinks = links.filter(l => {
         const s = typeof l.source === 'object' ? l.source.id : l.source;
         const t = typeof l.target === 'object' ? l.target.id : l.target;
-        return edgePassesThreshold(l) && (seedSet.has(s) || seedSet.has(t));
+        return edgePassesThreshold(l) && (matchedSeeds.has(s) || matchedSeeds.has(t));
     });
-    const nodeSet = new Set(state.SEED_GENES.filter(g => nodes.some(n => n.id === g)));
-    state.SEED_GENES.forEach(seed => {
+    const nodeSet = new Set(matchedSeeds);
+    const seedFallback = nodeSet.size === 0;
+    // If the configured seed list does not overlap this graph, keep the canvas
+    // useful while the cohort seed config is unavailable: show the top-degree
+    // 40 nodes and their induced high-confidence links.
+    if (nodeSet.size === 0) {
+        nodes.slice()
+            .sort((a, b) => (Number(b.degree) || 0) - (Number(a.degree) || 0) || String(a.id).localeCompare(String(b.id)))
+            .slice(0, 40)
+            .forEach(node => nodeSet.add(node.id));
+    }
+    matchedSeeds.forEach(seed => {
         seedLinks
             .filter(l => {
                 const s = typeof l.source === 'object' ? l.source.id : l.source;
@@ -122,6 +172,19 @@ export function filterPrimarySeedSubnetwork(fullGraphData) {
                 nodeSet.add(typeof l.target === 'object' ? l.target.id : l.target);
             });
     });
+    // The profile preference expands the default overview by one additional
+    // graph hop from the bounded seed + first-hop set.
+    const hops = Number(getUserScopedValue('defaultSubnetworkHops', 1)) === 2 ? 2 : 1;
+    if (hops === 2 && !seedFallback) {
+        const firstHop = new Set(nodeSet);
+        links.forEach(l => {
+            if (!edgePassesThreshold(l)) return;
+            const s = typeof l.source === 'object' ? l.source.id : l.source;
+            const t = typeof l.target === 'object' ? l.target.id : l.target;
+            if (firstHop.has(s)) nodeSet.add(t);
+            if (firstHop.has(t)) nodeSet.add(s);
+        });
+    }
     // Include confident links between selected nodes to keep the overview connected.
     const subNodes = nodes.filter(n => nodeSet.has(n.id));
     const subLinks = links.filter(l => {
@@ -163,13 +226,13 @@ export function renderSeedView() {
     setElem('sim-canvas-summary', summary);
     setElem('seed-canvas-summary', summary);
     if (state.fullGraphData) {
-        const coverageLabel = `Coverage graph: ${state.fullGraphData.nodes.length.toLocaleString()} nodes`;
-        setElem('sim-coverage-count', coverageLabel);
-        setElem('seed-coverage-count', coverageLabel);
+        setElem('sim-graph-node-count', `${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
+        setElem('seed-graph-node-count', `${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
     }
-    document.getElementById('show-full-network').classList.add('active');
-    document.getElementById('show-neighborhood').classList.remove('active');
-    document.getElementById('show-neighborhood').disabled = !state.selectedNodeId;
+    document.getElementById('show-full-network')?.classList.add('active');
+    document.getElementById('show-neighborhood')?.classList.remove('active');
+    const neighborhoodButton = document.getElementById('show-neighborhood');
+    if (neighborhoodButton) neighborhoodButton.disabled = !state.selectedNodeId;
 }
 
 export function renderSimulationCanvas() {
@@ -179,9 +242,9 @@ export function renderSimulationCanvas() {
     state.rwrFocusActive = false;
     state.canvasGraphData = getSeedSubnetwork();
     renderGraph(state.canvasGraphData);
-    setElem('sim-canvas-summary', `13 seeds + neighbours (${state.canvasGraphData.nodes.length} nodes)`);
-    setElem('sim-coverage-count', `Coverage graph: ${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
-    setElem('seed-coverage-count', `Coverage graph: ${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
+    setElem('sim-canvas-summary', `${state.SEED_GENES.length} seeds + neighbours (${state.canvasGraphData.nodes.length} nodes)`);
+    setElem('sim-graph-node-count', `${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
+    setElem('seed-graph-node-count', `${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
     const warning = document.getElementById('sim-full-network-warning');
     if (warning) {
         warning.hidden = state.fullGraphData.nodes.length <= 300;
@@ -214,7 +277,7 @@ function nodeSetHash(nodes) {
 }
 
 function getLayoutPositions(nodes) {
-    const context = [state.cancerType || 'breast_cancer', state.candidateCoverage || 'imputed', nodeSetHash(nodes)].join(':');
+    const context = [state.cancerType || 'breast_cancer', nodeSetHash(nodes)].join(':');
     state.layoutContext = context;
     if (!state.savedNodePositions[context]) state.savedNodePositions[context] = {};
     return state.savedNodePositions[context];
@@ -720,20 +783,13 @@ export function setupNetworkControls() {
         };
         renderGraph(state.canvasGraphData);
         setElem('sim-canvas-summary', `Full network (${state.canvasGraphData.nodes.length} nodes)`);
-        setElem('sim-coverage-count', `Coverage graph: ${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
+        setElem('sim-graph-node-count', `${state.fullGraphData.nodes.length.toLocaleString()} nodes`);
     });
     document.getElementById('export-svg-btn')?.addEventListener('click', exportSVG);
     document.getElementById('reset-node-layout')?.addEventListener('click', () => {
         if (state.layoutContext) state.savedNodePositions[state.layoutContext] = {};
         persistNodePositions();
         if (state.canvasGraphData) renderGraph(state.canvasGraphData);
-    });
-
-    // Cancer type
-    document.getElementById('cancer-type')?.addEventListener('change', e => {
-        const val = e.target.value;
-        const notice = document.getElementById('dataset-scope-notice');
-        if (notice) notice.hidden = (val === 'breast');
     });
 
     // RWR focus bar

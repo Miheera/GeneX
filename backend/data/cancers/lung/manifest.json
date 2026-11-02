@@ -1,0 +1,62 @@
+{
+  "generated_at_utc": "2026-10-30T16:50:16.224165+00:00",
+  "cancer": "lung",
+  "cohort": {
+    "study_id": "luad_tcga_pan_can_atlas_2018",
+    "disease": "Lung Adenocarcinoma"
+  },
+  "seed_file": "backend\\data\\cancers\\lung\\seed_genes.csv",
+  "seed_count": 15,
+  "string_version": "12.0",
+  "min_confidence_score": 900,
+  "expression": {
+    "study_id": "luad_tcga_pan_can_atlas_2018",
+    "molecular_profile_id": "luad_tcga_pan_can_atlas_2018_rna_seq_v2_mrna",
+    "sample_list_id": "luad_tcga_pan_can_atlas_2018_all",
+    "genes_with_expression": 755,
+    "excluded_unexpressed_genes": [
+      "H3-2",
+      "H4C15",
+      "IGHV3-16",
+      "IGHV3-43D",
+      "IGKV1-33",
+      "IGKV1D-33",
+      "IGKV2D-28",
+      "IGKV2D-29",
+      "IGLL5",
+      "LOC102723407"
+    ],
+    "removed_nodes": 10,
+    "removed_incident_edges": 153
+  },
+  "artifacts": {
+    "raw\\string\\v12.0\\9606.protein.info.v12.0.txt.gz": {
+      "bytes": 1970090,
+      "sha256": "144de4b0d98c6a7dfde6ddc2591cf88657f27b989eadff4f501450c3ed1f0f1c"
+    },
+    "raw\\string\\v12.0\\9606.protein.links.v12.0.txt.gz": {
+      "bytes": 83164437,
+      "sha256": "3e22f32572211aa341d5b4bd08d30c32e693e294603202120936872f87719d4f"
+    },
+    "cancers\\lung\\seed_genes.csv": {
+      "bytes": 106,
+      "sha256": "db72233e9c2c026824d07c6bdded47fc13db37824fc47e3cf78310bc0ca247df"
+    },
+    "cancers\\lung\\expanded_nodes_t900.csv": {
+      "bytes": 9765,
+      "sha256": "b973dfab8b885b0d7f622747b1b55ad78aad8c098d702dbb7822267242c36a29"
+    },
+    "cancers\\lung\\expanded_graph_t900.csv": {
+      "bytes": 178098,
+      "sha256": "b1c9b034f4cb7088a713973861269bee9c3d16ba30a8c22e1fce6358fc8d8cf3"
+    },
+    "cancers\\lung\\tcga_expression_scores.csv": {
+      "bytes": 20190,
+      "sha256": "e43464d5d2c66ce3b111de6837300f4e04133662725b8e5a0a6cb4b6da3b26b3"
+    },
+    "cancers\\lung.json": {
+      "bytes": 712,
+      "sha256": "fa18832913d8d615b340de9062ceb2be6f6ed023e6a103dd22ec1d2df189e4f2"
+    }
+  }
+}

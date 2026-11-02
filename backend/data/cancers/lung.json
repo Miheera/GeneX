@@ -1,0 +1,28 @@
+{
+  "cancer": "lung",
+  "disease": "Lung Adenocarcinoma",
+  "seed_genes": [
+    "ALK",
+    "BRAF",
+    "EGFR",
+    "ERBB2",
+    "KEAP1",
+    "KRAS",
+    "MET",
+    "NF1",
+    "PIK3CA",
+    "RB1",
+    "RET",
+    "ROS1",
+    "SMARCA4",
+    "STK11",
+    "TP53"
+  ],
+  "string_version": "12.0",
+  "min_confidence_score": 900,
+  "nodes_csv": "backend/data/cancers/lung/expanded_nodes_t900.csv",
+  "edges_csv": "backend/data/cancers/lung/expanded_graph_t900.csv",
+  "threshold_edges_csv": "backend/data/cancers/lung/expanded_graph_t900.csv",
+  "expression_csv": "backend/data/cancers/lung/tcga_expression_scores.csv",
+  "dgidb_csv": "backend/data/cancers/lung/dgidb_gene_annotations.csv"
+}

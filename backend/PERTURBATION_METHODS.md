@@ -2,10 +2,13 @@
 
 ## Static network
 
-STRING v12 combined confidence is retained as the static edge attribute
-`weight = confidence_score / 1000`. It is an association-confidence score and
-is not treated as a calibrated transmission probability. Shortest-path
-`path_weight` remains a separate attribute, selected by `PATH_COST_MODEL`.
+The runtime graph keeps STRING v12 combined confidence in `string_weight =
+confidence_score / 1000`. It is an association-confidence score, not a
+calibrated transmission probability. Runtime NetworkX `weight` and
+`tissue_weight` contain expression-weighted conductance; shortest paths use
+`path_weight = 1 / tissue_weight`. The experimental `PATH_COST_MODEL` setting
+applies to confidence-only graph construction and does not replace the runtime
+tissue-weighted path cost.
 
 ## Virtual topological knockout
 
@@ -13,13 +16,16 @@ Knockout removes the selected node from a graph copy and recomputes structural
 metrics: weighted global efficiency, weighted betweenness, efficiency change,
 and connected-component/LCC size and fraction information. This is a **Virtual Topological
 Knockout**. Its structural ΔE% is not a biological dose-response prediction.
-Existing `inverse` and experimental `log` path-cost options apply only to these
-shortest-path structural metrics.
+The runtime structural metrics use inverse tissue conductance. Confidence-only
+graph-builder paths also provide an experimental `log` cost option.
 
 ## Fixed-graph inhibition and overexpression
 
 Partial inhibition and overexpression leave every node, edge, STRING
-confidence, and path cost unchanged. Differential RWR builds the symmetric
+confidence, tissue conductance, and path cost unchanged. Overexpression is
+modeled by seeding the perturbed RWR restart vector at the target gene; the
+baseline restart vector is uniform across graph nodes. It does not dynamically
+modify edge attributes. Differential RWR builds the symmetric
 degree-normalized operator `W' = D^-1/2 A D^-1/2` from tissue conductance
 (`tissue_weight`, falling back to `weight`). On the positive-degree subgraph,
 this operator is symmetric and similar to `D^-1 A`, so the operators are

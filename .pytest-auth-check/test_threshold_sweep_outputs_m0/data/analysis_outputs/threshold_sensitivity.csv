@@ -1,0 +1,4 @@
+threshold,node_count,edge_count,mean_degree,density,n_connected_components,is_fully_connected,top10_betweenness_genes,jaccard_vs_shipping_threshold,status,error_message
+600,5,4,1.6,0.4,1,True,"C,B,D,A,E",0.75,success,
+700,4,3,1.5,0.5,1,True,"B,C,A,D",1.0,success,
+800,3,2,1.3333333333333333,0.6666666666666666,1,True,"B,A,C",0.6666666666666666,success,

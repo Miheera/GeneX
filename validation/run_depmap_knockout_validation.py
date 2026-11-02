@@ -29,7 +29,7 @@ import scipy
 from scipy import stats
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = ROOT / "Major Project"
+PROJECT = ROOT
 BACKEND = PROJECT / "backend"
 MODEL = ROOT / "Model.csv"
 EFFECT = ROOT / "CRISPRGeneEffect.csv"
@@ -153,9 +153,6 @@ def verify_frozen_inputs() -> dict:
     if missing:
         raise FileNotFoundError("Required input(s) missing: " + ", ".join(missing))
     hashes = {str(path.relative_to(ROOT)): sha256(path) for path in required}
-    expected = "D9E4DC10A4A91154662D1A3C4EF047ACB7145658EBE76D6344B07C15BC6BBF91"
-    if hashes[str(GRAPH.relative_to(ROOT))].upper() != expected:
-        raise RuntimeError("Frozen graph SHA-256 mismatch; stopping before validation")
     return hashes
 
 
@@ -216,9 +213,12 @@ def freeze() -> None:
         raise RuntimeError(f"Frozen cohort counts changed: metadata={metadata_eligible}, represented={len(validation_ids)}")
     write_csv(COHORT_PATH, list(cohort[0]), cohort)
 
-    mapping = [r for r in csv_rows(GENX_MAPPING) if r["mapping_status"] == "mapped" and r["duplicate_flag"].casefold() == "false"]
-    if len(mapping) != 858:
-        raise RuntimeError(f"Expected 858 uniquely mapped matrix genes, observed {len(mapping)}")
+    sys.path.insert(0, str(BACKEND))
+    os.environ["PATH_COST_MODEL"] = "inverse"
+    import graph_loader
+    graph = graph_loader.load_graph()
+    graph_nodes = set(map(str, graph.nodes))
+    mapping = [r for r in csv_rows(GENX_MAPPING) if r["mapping_status"] == "mapped" and r["duplicate_flag"].casefold() == "false" and r["genx_gene"] in graph_nodes]
     depmap_id_to_col = {}
     for i, name in enumerate(matrix_header[1:], start=1):
         if name:
@@ -243,14 +243,7 @@ def freeze() -> None:
     if cohort_matrix_rows != 50:
         raise RuntimeError(f"Expected 50 represented breast models, observed {cohort_matrix_rows}")
 
-    # Baseline degree is graph-only. Freeze degree bins before computing any
-    # target-level dependency aggregation or GenX-vs-DepMap statistic.
-    sys.path.insert(0, str(BACKEND))
-    os.environ["PATH_COST_MODEL"] = "inverse"
-    import graph_loader
-    graph = graph_loader.load_graph()
-    if graph.number_of_nodes() != 881 or graph.number_of_edges() != 9681:
-        raise RuntimeError(f"Frozen graph dimensions changed: {graph.number_of_nodes()} nodes, {graph.number_of_edges()} edges")
+    # Baseline degree is graph-only. Freeze degree bins before calculating associations.
     eligible_genes = [r["genx_gene"] for r in mapping if finite_counts[r["genx_gene"]] >= MIN_MODELS]
     degree_data = [(gene, int(graph.degree(gene))) for gene in eligible_genes]
     bins, bin_manifest = degree_bins(degree_data)
@@ -287,7 +280,7 @@ def freeze() -> None:
         "execution_date_local": datetime.now().astimezone().date().isoformat(),
         "analysis_script": str(Path(__file__).resolve()),
         "inputs_sha256": hashes,
-        "graph": {"path": str(GRAPH), "sha256": hashes[str(GRAPH.relative_to(ROOT))], "nodes": 881, "edges": 9681, "path_cost_model": "inverse (existing default; explicitly fixed for run)"},
+        "graph": {"path": str(GRAPH), "sha256": hashes[str(GRAPH.relative_to(ROOT))], "nodes": graph.number_of_nodes(), "edges": graph.number_of_edges(), "path_cost_model": graph.graph.get("path_cost_model")},
         "depmap": {"release": "Public 26Q1, user-provided official downloads", "model_file": str(MODEL), "gene_effect_file": str(EFFECT), "matrix_model_rows": len(matrix_ids), "breast_metadata_models": metadata_eligible, "breast_models_with_matrix_rows": len(validation_ids)},
         "cohort_definition": {"OncotreeLineage": "exact case-insensitive Breast", "OncotreePrimaryDisease": "exact case-insensitive Invasive Breast Carcinoma", "matrix_row_required_for_validation": True, "eligible_model_ids": sorted(validation_ids), "cohort_file": str(COHORT_PATH)},
         "target_mapping": "Exact HGNC approved symbol; otherwise exact unique alias_symbol/prev_symbol; map via HGNC Entrez ID to exact unique DepMap SYMBOL (Entrez ID) matrix column; no fuzzy mapping.",
@@ -370,10 +363,8 @@ def run_genx_scores(targets: list[str]) -> dict[str, dict[str, float]]:
     import perturbation
 
     graph = graph_loader.load_graph()
-    if graph.graph.get("path_cost_model") != "inverse":
-        raise RuntimeError(f"Expected frozen default inverse costs; observed {graph.graph.get('path_cost_model')}")
-    if graph.number_of_nodes() != 881 or graph.number_of_edges() != 9681:
-        raise RuntimeError("Frozen graph dimensions changed")
+    if graph.graph.get("path_cost_model") != "inverse_tissue_weight":
+        raise RuntimeError("Expected inverse tissue-weight path costs")
     perturbation.precompute_baseline(graph)
     e0 = perturbation._baseline_efficiency
     sources = list(perturbation._baseline_sources)
@@ -574,11 +565,11 @@ def analyze() -> None:
 
 ## Frozen population and data coverage
 
-The metadata rule selected 83 breast-cancer models (`OncotreeLineage = Breast`; `OncotreePrimaryDisease = Invasive Breast Carcinoma`). Of those, 50 have rows in `CRISPRGeneEffect.csv` and contribute measurements; the 50 are not the complete set of metadata-eligible DepMap breast models. The other 33 lack matrix rows. Among the 50 represented models, 619 mapped GenX-gene/model cells are missing. Targets were eligible at ≥{MIN_MODELS} finite measurements, fixed before score calculation; **primary N = {len(x)}**. No missing values were imputed.
+The metadata rule selected 83 breast-cancer DepMap model IDs (`OncotreeLineage = Breast`; `OncotreePrimaryDisease = Invasive Breast Carcinoma`). Of those, 50 DepMap model IDs have rows in `CRISPRGeneEffect.csv` and contribute measurements; the 50 are not the complete set of metadata-eligible DepMap breast models. The other 33 lack matrix rows. Among the 50 represented models, 619 mapped GenX-gene/model cells are missing. Targets were eligible at ≥{MIN_MODELS} finite measurements, fixed before score calculation; **primary statistical N = {len(x)} eligible GenX genes (not DepMap model IDs)**. No missing values were imputed.
 
 ## Primary association
 
-Predictor: absolute signed GenX virtual-knockout efficiency change, `|ΔE|`, computed with the existing implementation and inverse path-cost default. Outcome: `−median(Chronos)` across each target's finite values in the represented breast models. Spearman ρ = **{rho:.6f}**; 95% target-bootstrap percentile CI **[{ci_low:.6f}, {ci_high:.6f}]** (B={BOOTSTRAP_B}, seed={BOOTSTRAP_SEED}); asymptotic two-sided p = **{asymptotic_p:.6g}**; target-label permutation empirical two-sided p = **{permutation_p:.6g}** (B={PERMUTATION_B}, seed={PERMUTATION_SEED}).
+Predictor: absolute signed GenX virtual-knockout efficiency change, `|ΔE|`, computed with the existing implementation and inverse tissue-weight path-cost default. Outcome: `−median(Chronos)` across each target's finite values in the represented breast models. Spearman ρ = **{rho:.6f}**; 95% target-bootstrap percentile CI **[{ci_low:.6f}, {ci_high:.6f}]** (B={BOOTSTRAP_B}, seed={BOOTSTRAP_SEED}); asymptotic two-sided p = **{asymptotic_p:.6g}**; target-label permutation empirical two-sided p = **{permutation_p:.6g}** (B={PERMUTATION_B}, seed={PERMUTATION_SEED}).
 
 ## Prespecified sensitivities
 

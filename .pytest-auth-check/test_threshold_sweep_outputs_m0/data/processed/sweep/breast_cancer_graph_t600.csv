@@ -1,0 +1,5 @@
+gene1,gene2,confidence_score,interaction_type
+A,B,900,string
+B,C,800,string
+C,D,700,string
+D,E,600,string

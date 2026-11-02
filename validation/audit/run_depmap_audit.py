@@ -14,11 +14,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PROJECT = ROOT / "Major Project"
+PROJECT = ROOT
 MODEL = ROOT / "Model.csv"
 EFFECT = ROOT / "CRISPRGeneEffect.csv"
 NODES = PROJECT / "backend" / "data" / "processed" / "expanded_nodes_t900.csv"
-HGNC = PROJECT / "validation" / "metadata" / "hgnc_complete_set.txt"
+HGNC = PROJECT / "validation" / "lincs" / "metadata" / "hgnc_complete_set.txt"
 OUT = ROOT / "validation" / "audit"
 
 BREAST_LINEAGE = "breast"
@@ -54,8 +54,8 @@ def main() -> None:
 
     with NODES.open(encoding="utf-8-sig", newline="") as handle:
         graph_nodes = [row["gene_symbol"].strip() for row in csv.DictReader(handle)]
-    if len(graph_nodes) != 881 or len(set(graph_nodes)) != 881:
-        raise SystemExit(f"Frozen node list expected 881 unique symbols; observed {len(graph_nodes)} rows / {len(set(graph_nodes))} unique")
+    if len(set(graph_nodes)) != len(graph_nodes):
+        raise SystemExit(f"Node list contains duplicate symbols: {len(graph_nodes)} rows / {len(set(graph_nodes))} unique")
 
     # HGNC exact symbol first, then exact unique alias/previous symbol.
     approved: dict[str, list[dict]] = defaultdict(list)
@@ -282,11 +282,11 @@ def main() -> None:
         ("Breast-cancer models (frozen metadata rule)", breast_models),
         ("Breast models represented in CRISPRGeneEffect.csv", breast_matrix_rows),
         ("Breast models with at least one numeric mapped GenX dependency value", sum(model_stats[x]["numeric"] > 0 for x in cohort_ids)),
-        ("GenX x breast matrix cells (881 x cohort size)", all_genx_cells),
+        (f"GenX x breast matrix cells ({len(graph_nodes)} x cohort size)", all_genx_cells),
         ("Mapped GenX x breast cells expected", mapped_cells_expected),
         ("Numeric mapped GenX x breast cells", numeric_cells),
         ("Missing mapped GenX x breast cells (including models without a matrix row)", missing_cells),
-        ("Missing cells across full 881 x breast cohort grid", all_genx_cells - numeric_cells),
+        (f"Missing cells across full {len(graph_nodes)} x breast cohort grid", all_genx_cells - numeric_cells),
         ("Mapped columns expected in breast models present in matrix", expected_mapped * breast_matrix_rows),
         ("Missing mapped cells among breast models present in matrix", expected_mapped * breast_matrix_rows - numeric_cells),
         ("Invalid/nonfinite/nonnumeric mapped GenX x breast cells", invalid_cells),

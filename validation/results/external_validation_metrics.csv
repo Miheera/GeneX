@@ -1,0 +1,2 @@
+dataset,status,N,spearman_rho,two_sided_p_value,fdr_q_value,bootstrap_ci_lower,bootstrap_ci_upper,bootstrap_replicates,bootstrap_seed,dependency_sign,input_file
+DepMap Public 26Q1 non-breast lineage holdout,evaluated_same_release_lineage_holdout,846,0.0494244544212313,0.15091245742490583,0.15091245742490583,-0.015701751674585554,0.1161038655849864,10000,20261021,-1,CRISPRGeneEffect.csv + Model.csv (1155 non-breast models)

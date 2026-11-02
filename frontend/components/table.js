@@ -1,15 +1,13 @@
 import { state } from '../store.js';
 import { API_BASE, apiFetch, fmt, fmtPct } from '../api.js';
 
+let poolRequestId = 0;
+
 /* ═══════════════════════════════════════════════════════════════════
    ON-DEMAND CANDIDATE SIMULATION POOL
 ═══════════════════════════════════════════════════════════════════ */
 export function setupCandidatePool() {
     document.getElementById('candidate-simulated-only')?.addEventListener('change', renderCandidatePool);
-    document.getElementById('candidate-coverage')?.addEventListener('change', event => {
-        state.candidateCoverage = event.target.value;
-        loadCandidatePool();
-    });
     document.getElementById('candidate-pool-rows')?.addEventListener('click', async event => {
         const button = event.target.closest('[data-simulate-gene]');
         if (!button) return;
@@ -18,9 +16,11 @@ export function setupCandidatePool() {
         button.innerHTML = '<span class="spinner" aria-hidden="true"></span> Running';
         button.setAttribute('aria-label', `Running simulation for ${gene}`);
         try {
-            const response = await apiFetch(`${API_BASE}/api/candidates/${encodeURIComponent(gene)}/simulate?coverage=${encodeURIComponent(state.candidateCoverage)}`, { method: 'POST' });
+            const cancer = state.cancerType || 'breast';
+            const response = await apiFetch(`${API_BASE}/api/candidates/${encodeURIComponent(gene)}/simulate?cancer=${encodeURIComponent(cancer)}`, { method: 'POST' });
             const payload = await response.json();
             if (!response.ok) throw new Error(payload.detail || `HTTP ${response.status}`);
+            if ((state.cancerType || 'breast') !== cancer) return;
             const row = state.candidateRowsByGene.get(gene) || {};
             Object.assign(row, payload, { simulated: true });
             state.candidateRowsByGene.set(gene, row);
@@ -36,19 +36,27 @@ export function setupCandidatePool() {
     });
 }
 
-export async function loadCandidatePool() {
+export async function loadCandidatePool(cancer = state.cancerType || 'breast') {
+    const requestId = ++poolRequestId;
     const body = document.getElementById('candidate-pool-rows');
     if (!body) return;
     try {
-        const response = await apiFetch(`${API_BASE}/api/candidates/dev/cheap?coverage=${state.candidateCoverage}`);
+        const response = await apiFetch(`${API_BASE}/api/candidates/dev/cheap?cancer=${encodeURIComponent(cancer)}`);
         const payload = await response.json();
+        if (requestId !== poolRequestId) return;
         if (!response.ok) throw new Error(payload.detail || `HTTP ${response.status}`);
         state.candidateTableRows = payload.rows || [];
+        state.candidatePoolCount = Number.isFinite(Number(payload.pool_count)) ? Number(payload.pool_count) : null;
+        const footnote = document.getElementById('candidate-pool-footnote');
+        if (footnote && state.candidatePoolCount != null) {
+            footnote.textContent = `* Rank percentile and stability band are relative to the stored simulated pool (n=${state.candidatePoolCount}).`;
+        }
         state.candidateRowsByGene = new Map(state.candidateTableRows.map(row => [row.gene_symbol, row]));
         const download = document.getElementById('candidate-pool-download');
-        if (download) download.href = `${API_BASE}/api/candidates/dev/pool.csv?coverage=${state.candidateCoverage}`;
+        if (download) download.href = `${API_BASE}/api/candidates/dev/pool.csv?cancer=${encodeURIComponent(cancer)}`;
         renderCandidatePool();
     } catch (error) {
+        if (requestId !== poolRequestId) return;
         body.innerHTML = '<tr><td colspan="4">Candidate table unavailable.</td></tr>';
         const count = document.getElementById('candidate-pool-count');
         if (count) count.textContent = 'Simulation pool unavailable';
@@ -72,8 +80,9 @@ export function renderCandidatePool() {
         const impact = document.createElement('td');
         const rank = document.createElement('td');
         const stability = document.createElement('td');
-        rank.title = 'Rank percentile vs pool (n=122), using the stored pool distribution; no pool simulation is recomputed.';
-        stability.title = 'Stability band vs pool (n=122), using the stored pool distribution; no pool simulation is recomputed.';
+        const poolLabel = state.candidatePoolCount == null ? 'simulated pool' : `simulated pool (n=${state.candidatePoolCount})`;
+        rank.title = `Rank percentile relative to the ${poolLabel}, using its stored distribution; no pool simulation is recomputed.`;
+        stability.title = `Stability band relative to the ${poolLabel}, using its stored distribution; no pool simulation is recomputed.`;
         if (!row.simulated) {
             for (const cell of [impact, rank, stability]) cell.textContent = 'not simulated';
             const run = document.createElement('button');

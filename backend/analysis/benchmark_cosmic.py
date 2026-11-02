@@ -78,18 +78,40 @@ def _parse_bool(value: str) -> bool:
     raise ValueError(f"Invalid boolean value in COSMIC output: {value}")
 
 
-def _rankings(graph: nx.Graph) -> dict[str, dict[str, float]]:
+def _rankings(graph: nx.Graph, impact_scores: dict[str, float] | None = None) -> dict[str, dict[str, float]]:
     path_weight = "path_weight" if any("path_weight" in data for _, _, data in graph.edges(data=True)) else None
     if path_weight is not None:
         require_positive_betweenness_costs(graph)
     betweenness = nx.betweenness_centrality(graph, weight=path_weight, normalized=True)
     degree = {node: float(graph.degree(node)) for node in graph}
-    perturbation.precompute_baseline(graph)
-    impact = {
-        node: float(perturbation.run_perturbation(graph, str(node), "knockout", 0.0)["impact_score"])
-        for node in graph
-    }
+    impact = dict(impact_scores or {})
+    missing = [str(node) for node in graph if str(node) not in impact]
+    if missing:
+        perturbation.precompute_baseline(graph)
+        impact.update({
+            node: float(perturbation.run_perturbation(graph, node, "knockout", 0.0)["impact_score"])
+            for node in missing
+        })
     return {"betweenness": betweenness, "degree": degree, "impact_score": impact}
+
+
+def _current_graph_impact_scores(graph: nx.Graph) -> dict[str, float]:
+    """Reuse freshly recomputed current-graph validation impacts where available.
+
+    The DepMap target table is generated from this exact graph during the same
+    cleaning run. Targets not eligible for DepMap statistics are solved here.
+    """
+    path = Path(__file__).resolve().parents[2] / "validation" / "depmap_validation_target_table.csv"
+    if not path.exists():
+        return {}
+    scores: dict[str, float] = {}
+    with path.open(newline="", encoding="utf-8-sig") as source:
+        for row in csv.DictReader(source):
+            gene = row.get("genx_gene", "").strip()
+            raw = row.get("genx_impact_score_frozen_round_2dp", "").strip()
+            if gene in graph and raw:
+                scores[gene] = float(raw)
+    return scores
 
 
 def _write_csv(path: Path, rows: list[dict]) -> None:
@@ -122,7 +144,7 @@ def benchmark_cosmic(
         "COSMIC breast positives total=%d in_graph=%d excluded=%d graph_nodes=%d",
         len(positives_total), len(positives), len(positives_total - positives), len(graph_nodes),
     )
-    rankings = _rankings(graph)
+    rankings = _rankings(graph, _current_graph_impact_scores(graph))
     note = _methodology_note(graph_universe_includes_cosmic)
     rows: list[dict] = []
     for method in ("betweenness", "degree", "impact_score"):

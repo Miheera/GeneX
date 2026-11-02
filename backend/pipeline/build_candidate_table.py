@@ -1,6 +1,6 @@
 """Build checkpointed knockout/RWR candidates; derive CSVs without rerunning RWR.
 
-Example: python backend/pipeline/build_candidate_table.py --coverage imputed --sample 60 --resume
+Example: python backend/pipeline/build_candidate_table.py --cancer breast --pool
 """
 from __future__ import annotations
 
@@ -29,9 +29,10 @@ from pipeline.derive_candidate_table import derive_candidate_table
 BACKEND_DIR = Path(__file__).parents[1]
 DATA_DIR = BACKEND_DIR / "data"
 OUTPUT_DIR = DATA_DIR / "analysis_outputs"
+DEFAULT_DGIDB_PATH = DATA_DIR / "processed" / "dgidb_gene_annotations.csv"
 RWR_THRESHOLDS = (800, 900, 950)
 RWR_ALPHAS = (0.70, 0.85, 0.90)
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 SAMPLE_SEED = 42
 _CANDIDATE_CACHE_WRITE_LOCK = threading.RLock()
 
@@ -52,7 +53,7 @@ def _read_median_tpm(path: Path) -> dict[str, float]:
             except (TypeError, ValueError):
                 continue
             gene = (row.get("gene_symbol") or "").strip().upper()
-            if gene and value >= 0:
+            if gene and math.isfinite(value):
                 result[gene] = value
     return result
 
@@ -66,12 +67,9 @@ def _select_genes(graph, sample: int | None) -> tuple[list[str], set[str]]:
     seed_cfg = graph_loader.load_seed_config()
     seeds = [g for g in seed_cfg.get("seed_genes", []) if g in all_genes]
     top_degree = [g for g, _ in sorted(graph.degree, key=lambda pair: (-pair[1], str(pair[0])))[:20]]
-    imputed_knn = ({gene for gene, data in graph.nodes(data=True)
-                    if data.get("expression_source") == "imputed_knn"}
-                   if graph.graph.get("expression_coverage_mode") == "imputed" else set())
-    mandatory = set(seeds) | set(top_degree) | imputed_knn
+    mandatory = set(seeds) | set(top_degree)
     if sample < len(mandatory):
-        raise ValueError(f"sample must be at least {len(mandatory)} to include all seeds, top-degree, and imputed genes")
+        raise ValueError(f"sample must be at least {len(mandatory)} to include all seeds and top-degree genes")
     fill = sorted(all_genes - mandatory)
     random.Random(SAMPLE_SEED).shuffle(fill)
     random_fill = set(fill[:sample - len(mandatory)])
@@ -106,35 +104,33 @@ def _cell_summary(delta: dict[str, float], target: str, node_count: int,
     return result
 
 
-def build_candidate_table(coverage: str, *, graph=None, output_path: Path | None = None,
+def build_candidate_table(*, graph=None, output_path: Path | None = None,
                           expression_path: Path = graph_loader.DEFAULT_EXPRESSION_CSV_PATH,
-                          dgidb_path: Path = DATA_DIR / "processed" / "dgidb_gene_annotations.csv",
+                          dgidb_path: Path = DEFAULT_DGIDB_PATH,
                           limit: int | None = None, sample: int | None = None,
                           workers: int = 1, resume: bool = False,
                           genes_override: list[str] | None = None,
                           cancer: str = "breast") -> list[dict[str, object]]:
     cancer = cancer.strip().lower()
-    if coverage not in {"observed", "imputed"}:
-        raise ValueError("coverage must be 'observed' or 'imputed'")
     if limit is not None and sample is not None:
         raise ValueError("--limit and --sample are mutually exclusive")
     if limit is not None and limit < 1 or sample is not None and sample < 1:
         raise ValueError("limit/sample must be positive")
     if workers < 1:
         raise ValueError("workers must be positive")
-    graph = graph if graph is not None else graph_loader.get_graph_for_coverage(coverage, cancer)
-    if graph.graph.get("expression_coverage_mode") != coverage:
-        graph = graph_loader.select_expression_subgraph(graph, coverage)
+    graph = graph if graph is not None else graph_loader.load_graph(cancer)
     genes, random_fill_set = _select_genes(graph, sample)
     if genes_override is not None:
         genes = sorted(set(genes_override) & set(graph.nodes))
     if limit is not None:
         genes = genes[:limit]
-    seed_set = set(graph_loader.load_seed_config(cancer).get("seed_genes", [])) & set(genes)
+    configured_seeds = set(graph_loader.load_seed_config(cancer).get("seed_genes", [])) & set(graph.nodes)
+    seed_set = configured_seeds & set(genes)
     top_degree_set = {str(g) for g, _ in sorted(graph.degree,
                       key=lambda pair: (-pair[1], str(pair[0])))[:20]} & set(genes)
+    one_hop_set = (_primary_seed_subnetwork(graph, list(configured_seeds)) - configured_seeds) & set(genes)
     if sample is None:
-        random_fill_set = set(genes) - seed_set - top_degree_set
+        random_fill_set = set(genes) - seed_set - one_hop_set - top_degree_set
 
     # Expensive graph-wide baselines and threshold graphs are computed once.
     perturbation.precompute_baseline(graph)
@@ -143,16 +139,20 @@ def build_candidate_table(coverage: str, *, graph=None, output_path: Path | None
     configured_dgidb = Path(config.get("dgidb_csv", dgidb_path))
     if not configured_dgidb.is_absolute():
         configured_dgidb = Path(__file__).resolve().parents[2] / configured_dgidb
-    annotations = _annotations(configured_dgidb)
+    shared_dgidb = Path(dgidb_path)
+    if not shared_dgidb.is_absolute():
+        shared_dgidb = Path(__file__).resolve().parents[2] / shared_dgidb
+    annotation_path = configured_dgidb if configured_dgidb.exists() else shared_dgidb
+    annotations = _annotations(annotation_path) if annotation_path.exists() else {}
     expression_path = Path(config.get("expression_csv", expression_path))
     if not expression_path.is_absolute():
         expression_path = Path(__file__).resolve().parents[2] / expression_path
     median_tpm = _read_median_tpm(expression_path)
     if output_path is None:
         suffix = f"_sample{sample}" if sample else f"_limit{limit}" if limit else ""
-        output_path = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}{suffix}_pool.csv"
+        output_path = OUTPUT_DIR / f"candidate_table_{cancer}{suffix}_pool.csv"
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    checkpoint_path = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}.jsonl"
+    checkpoint_path = OUTPUT_DIR / f"candidate_table_{cancer}.checkpoint.jsonl"
     completed: dict[str, dict[str, object]] = {}
     if resume and checkpoint_path.exists():
         with checkpoint_path.open(encoding="utf-8") as cp:
@@ -161,8 +161,7 @@ def build_candidate_table(coverage: str, *, graph=None, output_path: Path | None
                     rec = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if (rec.get("format_version") == FORMAT_VERSION and rec.get("coverage") == coverage
-                    and rec.get("cancer", "breast") == cancer
+                if (rec.get("format_version") == FORMAT_VERSION and rec.get("cancer", "breast") == cancer
                     and rec.get("sample_n") == sample and rec.get("sample_seed") == SAMPLE_SEED
                     and rec.get("gene_symbol") in genes and len(rec.get("per_cell", [])) == 9):
                     completed[rec["gene_symbol"]] = rec
@@ -185,22 +184,20 @@ def build_candidate_table(coverage: str, *, graph=None, output_path: Path | None
                 cells.append({"confidence": confidence, "alpha": alpha,
                               **_cell_summary(shift, gene, len(g_cell), include_top50=is_reference)})
         ann = _annotation_record(gene, annotations.get(gene.upper()))
-        record = {"format_version": FORMAT_VERSION, "coverage": coverage, "cancer": cancer,
+        record = {"format_version": FORMAT_VERSION, "cancer": cancer,
                   "sample_n": sample, "sample_seed": SAMPLE_SEED,
                   "gene_symbol": gene, "impact_score": float(ko["impact_score"]),
                   "degree": int(graph.degree(gene)),
                   "is_seed": gene in seed_set,
                   "is_top_degree": gene in top_degree_set,
                   "is_random_fill": gene in random_fill_set,
-                  "sample_stratum": "seed|top_degree" if gene in seed_set and gene in top_degree_set
-                                    else "seed" if gene in seed_set
+                  "sample_stratum": "seed" if gene in seed_set
                                     else "top_degree" if gene in top_degree_set
-                                    else "imputed_knn" if graph.nodes[gene].get("expression_source") == "imputed_knn"
-                                    else "random_fill" if sample is not None and gene in random_fill_set
-                                    else "other",
+                                    else "one_hop" if gene in one_hop_set
+                                    else "random_fill",
                   "delta_bc_total_abs": float(delta_bc), "per_cell": cells,
                   "median_tpm": median_tpm.get(gene.upper()),
-                  "expression_source": str(graph.nodes[gene].get("expression_source", "unavailable")),
+                  "has_observed_expression": True,
                   "n_interactions": int(ann["n_interactions"]),
                   "drug_names": list(ann["drug_names"]),
                   "has_approved_drug": bool(ann["has_approved_drug"])}
@@ -227,12 +224,12 @@ def build_candidate_table(coverage: str, *, graph=None, output_path: Path | None
     elapsed = time.perf_counter() - started
     print(f"Per-gene wall time: {elapsed / max(len(pending), 1):.3f}s; "
           f"mean task time: {sum(task_durations) / max(len(task_durations), 1):.3f}s", flush=True)
-    return derive_candidate_table(checkpoint_path, output_path, coverage=coverage,
+    return derive_candidate_table(checkpoint_path, output_path,
                                   expected_genes=genes, sample_n=sample, cancer=cancer)
 
 
-def _primary_seed_subnetwork(graph, seed_genes: list[str], partners_per_seed: int = 4) -> set[str]:
-    """Mirror the frontend overview: seeds plus four highest-confidence 1-hop partners each."""
+def _primary_seed_subnetwork(graph, seed_genes: list[str], partners_per_seed: int | None = None) -> set[str]:
+    """Return seeds and their one-hop neighbourhood, optionally capped per seed."""
     selected = set(seed_genes) & set(graph.nodes)
     neighbors: dict[str, list[tuple[float, str]]] = {seed: [] for seed in selected}
     for a, b, attrs in graph.edges(data=True):
@@ -242,7 +239,10 @@ def _primary_seed_subnetwork(graph, seed_genes: list[str], partners_per_seed: in
         if b in neighbors:
             neighbors[b].append((weight, a))
     for seed, candidates in neighbors.items():
-        selected.update(gene for _, gene in sorted(candidates, key=lambda item: (-item[0], str(item[1])))[:partners_per_seed])
+        ordered = sorted(candidates, key=lambda item: (-item[0], str(item[1])))
+        if partners_per_seed is not None:
+            ordered = ordered[:partners_per_seed]
+        selected.update(gene for _, gene in ordered)
     return selected
 
 
@@ -254,32 +254,32 @@ def _percentile(values: dict[str, float]) -> dict[str, float]:
     return dict(zip(values, map(float, ranks)))
 
 
-def build_cheap_candidate_table(coverage: str, *, cancer: str = "breast", graph=None,
+def build_cheap_candidate_table(*, cancer: str = "breast", graph=None,
                                 output_path: Path | None = None,
-                                dgidb_path: Path = DATA_DIR / "processed" / "dgidb_gene_annotations.csv",
+                                dgidb_path: Path = DEFAULT_DGIDB_PATH,
                                 expression_path: Path = graph_loader.DEFAULT_EXPRESSION_CSV_PATH,
                                 top_k: int = 100) -> tuple[list[dict[str, object]], set[str], dict[str, float]]:
     """Write one simulation-free row per graph node and return pool ingredients."""
     cancer = cancer.strip().lower()
-    if coverage not in {"observed", "imputed"}:
-        raise ValueError("coverage must be 'observed' or 'imputed'")
     if not cancer or any(not (char.isalnum() or char in "-_") for char in cancer):
         raise ValueError("cancer must be a simple name containing letters, digits, '-' or '_'")
     if top_k < 0:
         raise ValueError("top_k must be non-negative")
-    graph = graph if graph is not None else graph_loader.get_graph_for_coverage(coverage, cancer)
-    if graph.graph.get("expression_coverage_mode") != coverage:
-        graph = graph_loader.select_expression_subgraph(graph, coverage)
+    graph = graph if graph is not None else graph_loader.load_graph(cancer)
     cfg = graph_loader.load_seed_config(cancer)
     seed_genes = list(cfg.get("seed_genes", []))
     seed_nodes = set(seed_genes) & set(graph.nodes)
     if output_path is None:
-        output_path = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}.csv"
+        output_path = OUTPUT_DIR / f"candidate_table_{cancer}.csv"
     config = graph_loader.load_cancer_config(cancer)
     configured_dgidb = Path(config.get("dgidb_csv", dgidb_path))
     if not configured_dgidb.is_absolute():
         configured_dgidb = Path(__file__).resolve().parents[2] / configured_dgidb
-    annotations = _annotations(configured_dgidb) if configured_dgidb.exists() else {}
+    shared_dgidb = Path(dgidb_path)
+    if not shared_dgidb.is_absolute():
+        shared_dgidb = Path(__file__).resolve().parents[2] / shared_dgidb
+    annotation_path = configured_dgidb if configured_dgidb.exists() else shared_dgidb
+    annotations = _annotations(annotation_path) if annotation_path.exists() else {}
     expression_path = Path(config.get("expression_csv", expression_path))
     if not expression_path.is_absolute():
         expression_path = Path(__file__).resolve().parents[2] / expression_path
@@ -291,10 +291,14 @@ def build_cheap_candidate_table(coverage: str, *, cancer: str = "breast", graph=
     centrality_pct = _percentile({str(g): float(centrality.get(g, 0.0)) for g in graph})
     cheap_score = {g: (degree_pct[g] + centrality_pct[g]) / 2.0 for g in degree}
     overview_nodes = _primary_seed_subnetwork(graph, seed_genes)
+    one_hop_nodes = overview_nodes - seed_nodes
+    top_degree_nodes = {str(g) for g, _ in sorted(
+        graph.degree, key=lambda pair: (-pair[1], str(pair[0])))[:20]}
     top_genes = {g for g, _ in sorted(cheap_score.items(), key=lambda item: (-item[1], item[0]))[:top_k]}
     pool = overview_nodes | top_genes
-    columns = ["gene_symbol", "simulated", "cancer", "coverage", "degree", "network_centrality", "cheap_score",
-               "median_tpm", "expression_source", "is_seed", "n_interactions", "drug_names", "has_approved_drug",
+    columns = ["gene_symbol", "simulated", "cancer", "degree", "network_centrality", "cheap_score",
+               "median_tpm", "has_observed_expression", "is_seed", "is_top_degree", "sample_stratum",
+               "n_interactions", "drug_names", "has_approved_drug",
                "impact_score", "delta_bc_rank", "delta_bc_total_abs", "rwr_total_abs_delta",
                "rwr_total_abs_delta_with_self", "rwr_self_abs_delta", "rwr_n_shifted", "rwr_n_shifted_1e4_max",
                "rwr_n_shifted_5pct_max", "rwr_n_shifted_10pct_max", "rwr_participation_ratio_mean",
@@ -304,12 +308,16 @@ def build_cheap_candidate_table(coverage: str, *, cancer: str = "breast", graph=
     rows = []
     for gene in sorted(graph.nodes):
         ann = _annotation_record(gene, annotations.get(str(gene).upper()))
-        source = str(graph.nodes[gene].get("expression_source", "unavailable"))
-        rows.append({"gene_symbol": gene, "simulated": False, "cancer": cancer, "coverage": coverage,
+        rows.append({"gene_symbol": gene, "simulated": False, "cancer": cancer,
                      "degree": int(graph.degree(gene)), "network_centrality": float(centrality.get(gene, 0.0)),
                      "cheap_score": cheap_score[str(gene)],
-                     "median_tpm": None if source == "imputed_knn" else median_tpm.get(str(gene).upper()),
-                     "expression_source": source, "is_seed": gene in seed_nodes,
+                     "median_tpm": median_tpm.get(str(gene).upper()),
+                     "has_observed_expression": True, "is_seed": gene in seed_nodes,
+                     "is_top_degree": str(gene) in top_degree_nodes,
+                     "sample_stratum": "seed" if gene in seed_nodes
+                                       else "top_degree" if str(gene) in top_degree_nodes
+                                       else "one_hop" if gene in one_hop_nodes
+                                       else "random_fill",
                      "n_interactions": ann["n_interactions"], "drug_names": ann["drug_names"],
                      "has_approved_drug": ann["has_approved_drug"]})
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -321,37 +329,50 @@ def build_cheap_candidate_table(coverage: str, *, cancer: str = "breast", graph=
     return rows, pool, cheap_score
 
 
-def simulate_pool(coverage: str, *, cancer: str = "breast", top_k: int = 100,
+def simulate_pool(*, cancer: str = "breast", top_k: int = 100,
                   workers: int = 1, resume: bool = True, graph=None) -> tuple[list[dict[str, object]], float]:
     cancer = cancer.strip().lower()
     if top_k < 0:
         raise ValueError("top_k must be non-negative")
-    graph = graph if graph is not None else graph_loader.get_graph_for_coverage(coverage, cancer)
-    if graph.graph.get("expression_coverage_mode") != coverage:
-        graph = graph_loader.select_expression_subgraph(graph, coverage)
+    graph = graph if graph is not None else graph_loader.load_graph(cancer)
     seeds = list(graph_loader.load_seed_config(cancer).get("seed_genes", []))
     core = _primary_seed_subnetwork(graph, seeds)
+    seed_nodes = set(seeds) & set(graph.nodes)
+    one_hop_nodes = core - seed_nodes
+    top_degree_nodes = {str(g) for g, _ in sorted(
+        graph.degree, key=lambda pair: (-pair[1], str(pair[0])))[:20]}
+
+    def sample_stratum(gene: str) -> str:
+        if gene in seed_nodes:
+            return "seed"
+        if gene in top_degree_nodes:
+            return "top_degree"
+        if gene in one_hop_nodes:
+            return "one_hop"
+        return "random_fill"
+
     # Keep the base table score definition identical to the cheap-table builder.
-    base_path = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}.csv"
+    base_path = OUTPUT_DIR / f"candidate_table_{cancer}.csv"
     if not base_path.exists():
-        build_cheap_candidate_table(coverage, cancer=cancer, graph=graph, top_k=top_k)
-    with base_path.open(newline="", encoding="utf-8") as src:
-        cheap_rows = {row["gene_symbol"]: row for row in csv.DictReader(src)}
+        build_cheap_candidate_table(cancer=cancer, graph=graph, top_k=top_k)
+    base_rows = _read_candidate_rows(base_path)
+    for row in base_rows:
+        gene = str(row["gene_symbol"])
+        row["is_seed"] = gene in seed_nodes
+        row["is_top_degree"] = gene in top_degree_nodes
+        row["sample_stratum"] = sample_stratum(gene)
+    _write_candidate_rows(base_path, base_rows)
+    cheap_rows = {row["gene_symbol"]: row for row in base_rows}
     centrality = {str(g): float(cheap_rows[str(g)]["network_centrality"]) for g in graph}
     degree_pct = _percentile({str(g): float(d) for g, d in graph.degree()})
     centrality_pct = _percentile({str(g): float(centrality.get(g, 0.0)) for g in graph})
     scores = {str(g): (degree_pct[str(g)] + centrality_pct[str(g)]) / 2.0 for g in graph}
     top = sorted(scores, key=lambda gene: (-scores[gene], gene))[:top_k]
     pool = sorted(core | set(top))
-    # Import existing interrupted full, smoke, and sample checkpoints. Their raw
-    # per-cell records are valid for this graph/cancer; normalize cohort metadata
-    # so a matching gene is reused without rerunning the expensive solvers.
-    checkpoint = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}.jsonl"
-    if resume:
-        sources = [checkpoint,
-                   OUTPUT_DIR / f"candidate_table_{coverage}.csv.checkpoint.jsonl",
-                   OUTPUT_DIR / f"candidate_table_{coverage}_sample60.csv.checkpoint.jsonl",
-                   OUTPUT_DIR / f"candidate_table_{coverage}_limit10.csv.checkpoint.jsonl"]
+    # Start a fresh checkpoint for the cleaned graph; archived 881-node checkpoints are not reusable.
+    checkpoint = OUTPUT_DIR / f"candidate_table_{cancer}.checkpoint.jsonl"
+    if resume and checkpoint.exists():
+        sources = [checkpoint]
         imported: dict[str, dict[str, object]] = {}
         for source_path in sources:
             if not source_path.exists():
@@ -362,25 +383,29 @@ def simulate_pool(coverage: str, *, cancer: str = "breast", top_k: int = 100,
                         record = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    if (record.get("format_version") != FORMAT_VERSION or record.get("coverage") != coverage
-                            or len(record.get("per_cell", [])) != 9):
+                    if (record.get("format_version") != FORMAT_VERSION or len(record.get("per_cell", [])) != 9):
                         continue
                     if record.get("cancer", "breast") != cancer:
                         continue
+                    gene = str(record.get("gene_symbol", ""))
+                    record["is_seed"] = gene in seed_nodes
+                    record["is_top_degree"] = gene in top_degree_nodes
+                    record["sample_stratum"] = sample_stratum(gene)
+                    record["is_random_fill"] = record["sample_stratum"] == "random_fill"
                     record.update(cancer=cancer, sample_n=None, sample_seed=SAMPLE_SEED)
-                    imported[str(record["gene_symbol"])] = record
+                    imported[gene] = record
         checkpoint.parent.mkdir(parents=True, exist_ok=True)
         with checkpoint.open("w", encoding="utf-8") as dst:
             for gene in sorted(imported):
                 dst.write(json.dumps(imported[gene], separators=(",", ":")) + "\n")
     started = time.perf_counter()
-    pool_csv = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}_pool.csv"
-    records = build_candidate_table(coverage, graph=graph, output_path=pool_csv,
+    pool_csv = OUTPUT_DIR / f"candidate_table_{cancer}_pool.csv"
+    records = build_candidate_table(graph=graph, output_path=pool_csv,
                                     genes_override=pool, workers=workers, resume=resume,
                                     cancer=cancer)
     elapsed = time.perf_counter() - started
     # Merge pool simulations into the all-node cheap table.
-    base_path = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}.csv"
+    base_path = OUTPUT_DIR / f"candidate_table_{cancer}.csv"
     base = {row["gene_symbol"]: row for row in _read_candidate_rows(base_path)}
     simulated = {row["gene_symbol"]: row for row in records}
     for gene, row in simulated.items():
@@ -390,10 +415,10 @@ def simulate_pool(coverage: str, *, cancer: str = "breast", top_k: int = 100,
     return records, elapsed
 
 
-def _apply_pool_relative_rank(row: dict[str, object], gene: str, coverage: str, *, cancer: str = "breast") -> bool:
+def _apply_pool_relative_rank(row: dict[str, object], gene: str, *, cancer: str = "breast") -> bool:
     """Rank a one-off gene using the already stored nine-cell pool checkpoint."""
-    pool_csv = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}_pool.csv"
-    checkpoint = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}.jsonl"
+    pool_csv = OUTPUT_DIR / f"candidate_table_{cancer}_pool.csv"
+    checkpoint = OUTPUT_DIR / f"candidate_table_{cancer}.checkpoint.jsonl"
     if not pool_csv.exists() or not checkpoint.exists():
         return False
     with pool_csv.open(newline="", encoding="utf-8") as source:
@@ -406,8 +431,7 @@ def _apply_pool_relative_rank(row: dict[str, object], gene: str, coverage: str, 
                 record = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if (record.get("format_version") != 4 or record.get("coverage") != coverage
-                    or record.get("cancer", "breast") != cancer or record.get("sample_n") is not None
+            if (record.get("format_version") != FORMAT_VERSION or record.get("cancer", "breast") != cancer or record.get("sample_n") is not None
                     or len(record.get("per_cell", [])) != 9):
                 continue
             symbol = record.get("gene_symbol")
@@ -442,17 +466,17 @@ def _apply_pool_relative_rank(row: dict[str, object], gene: str, coverage: str, 
     return True
 
 
-def simulate_single_gene(gene: str, coverage: str, *, cancer: str = "breast") -> dict[str, object]:
+def simulate_single_gene(gene: str, *, cancer: str = "breast") -> dict[str, object]:
     """Compute one target and persist its raw cell checkpoint plus API table row."""
     cancer = cancer.strip().lower()
-    graph = graph_loader.get_graph_for_coverage(coverage, cancer)
+    graph = graph_loader.load_graph(cancer)
     if gene not in graph:
-        raise ValueError(f"Gene not found in {cancer}/{coverage} graph: {gene}")
-    base_path = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}.csv"
+        raise ValueError(f"Gene not found in {cancer} graph: {gene}")
+    base_path = OUTPUT_DIR / f"candidate_table_{cancer}.csv"
     if not base_path.exists():
-        build_cheap_candidate_table(coverage, cancer=cancer, graph=graph)
-    temp_output = OUTPUT_DIR / f"candidate_table_{cancer}_{coverage}_single_{gene}.csv"
-    records = build_candidate_table(coverage, graph=graph, output_path=temp_output,
+        build_cheap_candidate_table(cancer=cancer, graph=graph)
+    temp_output = OUTPUT_DIR / f"candidate_table_{cancer}_single_{gene}.csv"
+    records = build_candidate_table(graph=graph, output_path=temp_output,
                                     genes_override=[gene], workers=1, resume=True,
                                     cancer=cancer)
     temp_output.unlink(missing_ok=True)
@@ -462,7 +486,7 @@ def simulate_single_gene(gene: str, coverage: str, *, cancer: str = "breast") ->
     for field in ("delta_bc_rank", "rwr_total_abs_delta_degree_resid_pct",
                   "impact_score_degree_resid_pct", "rank_pct_mean_degree_resid_pct"):
         row[field] = None
-    _apply_pool_relative_rank(row, gene, coverage, cancer=cancer)
+    _apply_pool_relative_rank(row, gene, cancer=cancer)
     # Serialize the read/merge/write sequence across genes, then publish a
     # complete file atomically so readers never observe a truncated CSV.
     with _CANDIDATE_CACHE_WRITE_LOCK:
@@ -511,8 +535,6 @@ def _write_candidate_rows(path: Path, rows: list[dict[str, object]]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--coverage", choices=("observed", "imputed"),
-                        default=os.environ.get("GENX_EXPRESSION_COVERAGE", "imputed"))
     parser.add_argument("--cancer", default="breast", help="Cancer configuration/output namespace (default: breast)")
     parser.add_argument("--pool", action="store_true", help="Run expensive simulations only for seeds/neighbors plus top K")
     parser.add_argument("--top-k", type=int, default=100, help="Additional genes selected by cheap score in --pool mode")
@@ -526,16 +548,16 @@ def main() -> None:
     if args.pool:
         if args.sample or args.limit:
             parser.error("--sample and --limit cannot be combined with --pool")
-        rows, elapsed = simulate_pool(args.coverage, cancer=args.cancer, top_k=args.top_k,
+        rows, elapsed = simulate_pool(cancer=args.cancer, top_k=args.top_k,
                                       workers=args.workers, resume=args.resume)
-        print(f"Simulated/reused {len(rows)} pool genes for {args.cancer}/{args.coverage} in {elapsed:.1f}s")
+        print(f"Simulated/reused {len(rows)} pool genes for {args.cancer} in {elapsed:.1f}s")
     else:
         if args.sample or args.limit:
             parser.error("--sample and --limit are legacy simulation options; use --pool for the two-tier pipeline")
-        rows, pool, _scores = build_cheap_candidate_table(args.coverage, cancer=args.cancer,
+        rows, pool, _scores = build_cheap_candidate_table(cancer=args.cancer,
                                                            output_path=args.output, top_k=args.top_k)
-        print(f"Wrote cheap table with {len(rows)} nodes to {args.output or OUTPUT_DIR / f'candidate_table_{args.cancer}_{args.coverage}.csv'}")
-        print(f"Pool size (seeds + frontend partners + top {args.top_k} cheap-score genes): {len(pool)}")
+        print(f"Wrote cheap table with {len(rows)} nodes to {args.output or OUTPUT_DIR / f'candidate_table_{args.cancer}.csv'}")
+        print(f"Pool size (seeds + full one-hop neighbourhood + top {args.top_k} cheap-score genes): {len(pool)}")
 
 
 if __name__ == "__main__":

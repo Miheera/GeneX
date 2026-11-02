@@ -1,0 +1,3 @@
+threshold,status,error_message,node_count,edge_count,mean_degree,density,n_connected_components,is_fully_connected,processed_graph_csv
+950,empty,no mapped edges qualified at this threshold,0,0,0.0,0.0,0,False,D:\GenX\.pytest-auth-check\test_empty_threshold_is_record0\processed\sweep\breast_cancer_graph_t950.csv
+1000,empty,no mapped edges qualified at this threshold,0,0,0.0,0.0,0,False,D:\GenX\.pytest-auth-check\test_empty_threshold_is_record0\processed\sweep\breast_cancer_graph_t1000.csv

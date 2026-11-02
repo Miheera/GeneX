@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Sign in · GenX</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/auth.css">
+    <script type="module" src="/auth.js"></script>
+</head>
+<body class="auth-page">
+    <header class="auth-header">
+        <span class="auth-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.4 4.6a5.4 5.4 0 0 0-7.6 0L12 5.4l-.8-.8a5.4 5.4 0 0 0-7.6 7.6l8.4 8.4 8.4-8.4a5.4 5.4 0 0 0 0-7.6Z"/></svg></span>
+        <strong>GenX</strong><span class="auth-divider" aria-hidden="true"></span><span class="auth-product">Cancer Network Workbench</span>
+    </header>
+    <main class="auth-main">
+        <section class="auth-card" aria-live="polite">
+            <nav class="auth-tabs" id="auth-tabs" aria-label="Account access">
+                <button type="button" data-view="login" class="auth-tab" aria-selected="true">Sign in</button>
+                <button type="button" data-view="signup" class="auth-tab" aria-selected="false">Create account</button>
+            </nav>
+
+            <section class="auth-screen" data-screen="login">
+                <h1>Welcome back</h1>
+                <p class="auth-subtitle">Sign in to run perturbations and see your saved analyses.</p>
+                <p id="login-flash" class="auth-success" role="status" hidden></p>
+                <form id="login-form" novalidate>
+                    <label for="login-email">Email</label>
+                    <input id="login-email" name="email" type="email" autocomplete="username" required maxlength="254">
+                    <div class="auth-label-row"><label for="login-password">Password</label><a href="/auth/forgot" data-route="/auth/forgot">Forgot password?</a></div>
+                    <div class="auth-password"><input id="login-password" name="password" type="password" autocomplete="current-password" required maxlength="256"><button class="auth-show" type="button" aria-label="Show password">Show</button></div>
+                    <label class="auth-checkbox"><input name="remember_me" type="checkbox" checked> Keep me signed in for 30 days</label>
+                    <div class="auth-alert" role="alert" hidden></div>
+                    <button class="auth-primary" type="submit">Sign in</button>
+                </form>
+                <p class="auth-footer">New to GenX? <button type="button" data-view="signup">Create an account</button></p>
+            </section>
+
+            <section class="auth-screen" data-screen="signup" hidden>
+                <h1>Create your account</h1>
+                <p class="auth-subtitle">Your analyses and results stay private to you.</p>
+                <form id="signup-form" novalidate>
+                    <label for="signup-name">Full name</label><input id="signup-name" name="name" autocomplete="name" required maxlength="120">
+                    <label for="signup-email">Email</label><input id="signup-email" name="email" type="email" autocomplete="email" required maxlength="254">
+                    <label for="signup-institution">Institution <span>(optional)</span></label><input id="signup-institution" name="institution" autocomplete="organization" maxlength="160">
+                    <label for="signup-password">Password</label>
+                    <div class="auth-password"><input id="signup-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"><button class="auth-show" type="button" aria-label="Show password">Show</button></div>
+                    <ul class="auth-rules" id="password-rules"><li data-rule="length">12+ characters</li><li data-rule="common">Not a common password</li></ul>
+                    <label class="auth-checkbox"><input name="terms" type="checkbox" required> I agree to the terms of use and privacy policy.</label>
+                    <div class="auth-alert" role="alert" hidden></div>
+                    <button class="auth-primary" type="submit">Create account</button>
+                </form>
+                <p class="auth-footer">Already have an account? <button type="button" data-view="login">Sign in</button></p>
+            </section>
+
+            <section class="auth-screen" data-screen="forgot" hidden>
+                <h1>Reset your password</h1>
+                <p class="auth-subtitle">Enter your account email and we will send a reset link that expires in 30 minutes.</p>
+                <form id="forgot-form" novalidate><label for="forgot-email">Email</label><input id="forgot-email" name="email" type="email" autocomplete="email" required maxlength="254">
+                    <div class="auth-alert" role="alert" hidden></div><p class="auth-success" id="forgot-success" hidden>If an account exists for that email, a reset link is on its way.</p>
+                    <button class="auth-primary" type="submit">Send reset link</button><button class="auth-secondary" type="button" data-route="/auth">Back to sign in</button>
+                </form>
+            </section>
+
+            <section class="auth-screen" data-screen="reset" hidden>
+                <h1>Choose a new password</h1><p class="auth-subtitle">Enter a new password for your GenX account.</p>
+                <form id="reset-form" novalidate><label for="reset-password">New password</label><div class="auth-password"><input id="reset-password" name="newPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="256"><button class="auth-show" type="button" aria-label="Show password">Show</button></div>
+                    <label for="reset-confirm">Confirm new password</label><div class="auth-password"><input id="reset-confirm" name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="256"><button class="auth-show" type="button" aria-label="Show password">Show</button></div>
+                    <div class="auth-alert" role="alert" hidden></div><button class="auth-primary" type="submit">Reset password</button>
+                    <button class="auth-secondary" type="button" data-route="/auth/forgot">Send a new link</button>
+                </form>
+            </section>
+
+            <section class="auth-screen" data-screen="verify" hidden>
+                <h1>Verify your email</h1><p class="auth-subtitle" id="verify-status">Checking your verification link…</p>
+                <form id="resend-form" hidden novalidate><label for="resend-email">Email</label><input id="resend-email" name="email" type="email" autocomplete="email" required maxlength="254"><div class="auth-alert" role="alert" hidden></div><button class="auth-primary" type="submit">Resend verification email</button></form>
+                <button class="auth-secondary" type="button" data-route="/auth">Back to sign in</button>
+            </section>
+        </section>
+    </main>
+</body>
+</html>

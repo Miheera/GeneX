@@ -78,7 +78,7 @@ def bucket_string_edges(
     thresholds: list[int],
 ) -> dict[int, list[tuple[str, str, int]]]:
     """Read the raw STRING link file once and bucket qualifying mapped edges."""
-    buckets: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
+    best_score_by_pair: dict[tuple[str, str], int] = {}
     with links_path.open(encoding="utf-8") as input_file:
         header = input_file.readline().split()
         try:
@@ -97,9 +97,13 @@ def bucket_string_edges(
             if not gene1 or not gene2 or gene1 == gene2:
                 continue
             score = int(fields[score_index])
-            for threshold in thresholds:
-                if score >= threshold:
-                    buckets[threshold].append((gene1, gene2, score))
+            pair = tuple(sorted((gene1, gene2)))
+            best_score_by_pair[pair] = max(best_score_by_pair.get(pair, -1), score)
+    buckets: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
+    for (gene1, gene2), score in best_score_by_pair.items():
+        for threshold in thresholds:
+            if score >= threshold:
+                buckets[threshold].append((gene1, gene2, score))
     return buckets
 
 
@@ -231,9 +235,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--thresholds", type=_parse_thresholds, default=DEFAULT_THRESHOLDS)
     parser.add_argument("--shipping-threshold", type=int, default=DEFAULT_SHIPPING_THRESHOLD)
-    parser.add_argument("--gene-universe", type=Path, default=Path(__file__).parents[1] / "data" / "breast_cancer_graph.csv")
-    parser.add_argument("--mapping", type=Path, default=Path(__file__).parents[3] / "major_project_dataset" / "9606.protein.info.v12.0.txt" / "9606.protein.info.v12.0.txt")
-    parser.add_argument("--links", type=Path, default=Path(__file__).parents[3] / "major_project_dataset" / "9606.protein.links.v12.0.txt" / "9606.protein.links.v12.0.txt")
+    parser.add_argument("--gene-universe", type=Path, default=Path(__file__).parents[1] / "data" / "processed" / "expanded_graph_t900.csv")
+    parser.add_argument("--mapping", type=Path, default=Path(__file__).parents[2] / "major_project_dataset" / "9606.protein.info.v12.0.txt" / "9606.protein.info.v12.0.txt")
+    parser.add_argument("--links", type=Path, default=Path(__file__).parents[2] / "major_project_dataset" / "9606.protein.links.v12.0.txt" / "9606.protein.links.v12.0.txt")
     parser.add_argument("--output-root", type=Path, default=Path(__file__).parents[1] / "data" / "processed")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")

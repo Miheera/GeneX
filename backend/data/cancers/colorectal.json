@@ -1,0 +1,28 @@
+{
+  "cancer": "colorectal",
+  "disease": "Colorectal Adenocarcinoma",
+  "seed_genes": [
+    "ACVR2A",
+    "APC",
+    "ARID1A",
+    "ATM",
+    "BRAF",
+    "CTNNB1",
+    "FBXW7",
+    "KRAS",
+    "NRAS",
+    "PIK3CA",
+    "PTEN",
+    "SMAD4",
+    "SOX9",
+    "TCF7L2",
+    "TP53"
+  ],
+  "string_version": "12.0",
+  "min_confidence_score": 900,
+  "nodes_csv": "backend/data/cancers/colorectal/expanded_nodes_t900.csv",
+  "edges_csv": "backend/data/cancers/colorectal/expanded_graph_t900.csv",
+  "threshold_edges_csv": "backend/data/cancers/colorectal/expanded_graph_t900.csv",
+  "expression_csv": "backend/data/cancers/colorectal/tcga_expression_scores.csv",
+  "dgidb_csv": "backend/data/cancers/colorectal/dgidb_gene_annotations.csv"
+}

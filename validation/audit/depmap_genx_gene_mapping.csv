@@ -216,9 +216,7 @@ ERCC5,ERCC5,HGNC:3437,2073,ERCC5 (2073),mapped,Unique HGNC Entrez identifier mat
 ERCC8,ERCC8,HGNC:3439,1161,ERCC8 (1161),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 EREG,EREG,HGNC:3443,2069,EREG (2069),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 ERRFI1,ERRFI1,HGNC:18185,54206,ERRFI1 (54206),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
-ERV3-1,ERV3-1,HGNC:3454,2086,ERV3-1 (2086),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 ERVFRD-1,ERVFRD-1,HGNC:33823,405754,ERVFRD-1 (405754),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
-ERVW-1,ERVW-1,HGNC:13525,30816,ERVW-1 (30816),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 ESR1,ESR1,HGNC:3467,2099,ESR1 (2099),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 ESR2,ESR2,HGNC:3468,2100,ESR2 (2100),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 ETS1,ETS1,HGNC:3488,2113,ETS1 (2113),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
@@ -301,7 +299,6 @@ GTF2B,GTF2B,HGNC:4648,2959,GTF2B (2959),mapped,Unique HGNC Entrez identifier mat
 GTF2H1,GTF2H1,HGNC:4655,2965,GTF2H1 (2965),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 GTSE1,GTSE1,HGNC:13698,51512,GTSE1 (51512),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 H2AC11,H2AC11,HGNC:4737,8969,H2AC11 (8969),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
-H2AC13,H2AC13,HGNC:4725,8329,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
 H2AC15,H2AC15,HGNC:4726,8330,H2AC15 (8330),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 H2AC16,H2AC16,HGNC:4730,8332,H2AC16 (8332),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 H2AC17,H2AC17,HGNC:4735,8336,H2AC17 (8336),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
@@ -329,7 +326,6 @@ H4C11,H4C11,HGNC:4785,8363,,absent_from_matrix,HGNC Entrez identifier is not a C
 H4C12,H4C12,HGNC:4784,8362,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
 H4C13,H4C13,HGNC:4791,8368,H4C13 (8368),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 H4C14,H4C14,HGNC:4794,8370,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-H4C15,H4C15,HGNC:29607,554313,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
 H4C2,H4C2,HGNC:4789,8366,H4C2 (8366),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 H4C3,H4C3,HGNC:4787,8364,H4C3 (8364),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 H4C4,H4C4,HGNC:4782,8360,H4C4 (8360),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
@@ -370,14 +366,6 @@ IFNGR1,IFNGR1,HGNC:5439,3459,IFNGR1 (3459),mapped,Unique HGNC Entrez identifier 
 IGF1,IGF1,HGNC:5464,3479,IGF1 (3479),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 IGF1R,IGF1R,HGNC:5465,3480,IGF1R (3480),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 IGFBP3,IGFBP3,HGNC:5472,3486,IGFBP3 (3486),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
-IGHV3-16,IGHV3-16,HGNC:5583,28447,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-IGHV3-43D,IGHV3-43D,HGNC:50322,103106901,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-IGHV3OR16-9,IGHV3OR16-9,HGNC:5644,28307,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-IGKV1-33,IGKV1-33,HGNC:5737,28933,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-IGKV1D-33,IGKV1D-33,HGNC:5753,28896,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-IGKV2D-28,IGKV2D-28,HGNC:5799,28883,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-IGKV2D-29,IGKV2D-29,HGNC:5800,28882,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-IGLL5,IGLL5,HGNC:38476,100423062,IGLL5 (100423062),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 IKBKB,IKBKB,HGNC:5960,3551,IKBKB (3551),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 IKBKG,IKBKG,HGNC:5961,8517,IKBKG (8517),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 IL6,IL6,HGNC:6018,3569,IL6 (3569),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
@@ -432,7 +420,6 @@ LAPTM4B,LAPTM4B,HGNC:13646,55353,LAPTM4B (55353),mapped,Unique HGNC Entrez ident
 LGALS3,LGALS3,HGNC:6563,3958,LGALS3 (3958),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 LIFR,LIFR,HGNC:6597,3977,LIFR (3977),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 LIG4,LIG4,HGNC:6601,3981,LIG4 (3981),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
-LOC102723407,,,,,unmapped,No exact approved symbol or unique exact alias/previous-symbol match in HGNC,no_exact_HGNC_match,False
 LRIG1,LRIG1,HGNC:17360,26018,LRIG1 (26018),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 LYN,LYN,HGNC:6735,4067,LYN (4067),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 MAGI1,MAGI1,HGNC:946,9223,MAGI1 (9223),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
@@ -468,12 +455,6 @@ MRPL21,MRPL21,HGNC:14479,219927,MRPL21 (219927),mapped,Unique HGNC Entrez identi
 MSH2,MSH2,HGNC:7325,4436,MSH2 (4436),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 MSH3,MSH3,HGNC:7326,4437,MSH3 (4437),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 MSH6,MSH6,HGNC:7329,2956,MSH6 (2956),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
-MT-ND1,MT-ND1,HGNC:7455,4535,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-MT-ND2,MT-ND2,HGNC:7456,4536,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-MT-ND3,MT-ND3,HGNC:7458,4537,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-MT-ND4,MT-ND4,HGNC:7459,4538,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-MT-ND4L,MT-ND4L,HGNC:7460,4539,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
-MT-ND5,MT-ND5,HGNC:7461,4540,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
 MTA1,MTA1,HGNC:7410,9112,MTA1 (9112),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 MTOR,MTOR,HGNC:3942,2475,MTOR (2475),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 MUC1,MUC1,HGNC:7508,4582,MUC1 (4582),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
@@ -511,7 +492,6 @@ NDUFB7,NDUFB7,HGNC:7702,4713,NDUFB7 (4713),mapped,Unique HGNC Entrez identifier 
 NDUFB8,NDUFB8,HGNC:7703,4714,NDUFB8 (4714),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 NDUFB9,NDUFB9,HGNC:7704,4715,NDUFB9 (4715),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 NDUFC2,NDUFC2,HGNC:7706,4718,NDUFC2 (4718),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
-NDUFC2-KCTD14,NDUFC2-KCTD14,HGNC:42956,100532726,,absent_from_matrix,HGNC Entrez identifier is not a CRISPRGeneEffect column,exact_HGNC_approved_symbol,False
 NDUFS1,NDUFS1,HGNC:7707,4719,NDUFS1 (4719),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 NDUFS2,NDUFS2,HGNC:7708,4720,NDUFS2 (4720),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 NDUFS3,NDUFS3,HGNC:7710,4722,NDUFS3 (4722),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
@@ -678,7 +658,6 @@ RAD51AP1,RAD51AP1,HGNC:16956,10635,RAD51AP1 (10635),mapped,Unique HGNC Entrez id
 RAD51B,RAD51B,HGNC:9822,5890,RAD51B (5890),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 RAD51C,RAD51C,HGNC:9820,5889,RAD51C (5889),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 RAD51D,RAD51D,HGNC:9823,5892,RAD51D (5892),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
-RAD51D-2,,,,,unmapped,No exact approved symbol or unique exact alias/previous-symbol match in HGNC,no_exact_HGNC_match,False
 RAD52,RAD52,HGNC:9824,5893,RAD52 (5893),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 RAD9A,RAD9A,HGNC:9827,5883,RAD9A (5883),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False
 RAF1,RAF1,HGNC:9829,5894,RAF1 (5894),mapped,Unique HGNC Entrez identifier matched to one matrix column,exact_HGNC_approved_symbol,False

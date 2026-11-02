@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import os
+import hashlib
 from typing import Literal
 
 import networkx as nx
@@ -21,22 +22,24 @@ RWR_TOL = float(os.environ.get("RWR_TOL", "1e-10"))
 RWR_MAX_ITER = int(os.environ.get("RWR_MAX_ITER", "1000"))
 PROPAGATION_MODEL = "confidence_weighted_rwr"
 PerturbationType = Literal["inhibition", "overexpression"]
+_RWR_OPERATOR_CACHE: dict[str, tuple[list[str], dict[str, int], sparse.csr_matrix]] = {}
+_RWR_BASELINE_CACHE: dict[tuple[str, float, float, int], tuple[dict[str, float], int]] = {}
 
 
-def _symmetric_rwr(graph: nx.Graph, seeds: list[str], *, alpha: float = RWR_ALPHA,
-                   tol: float = RWR_TOL, max_iter: int = RWR_MAX_ITER,
-                   solver: Literal["power", "direct"] = "power") -> tuple[dict[str, float], int]:
-    """Solve on symmetric W'=D^-1/2 A D^-1/2, cospectral to D^-1 A
-    on the positive-degree subgraph. Symmetric normalization avoids
-    over-inflating sparse peripheral nodes; isolates retain restart mass only.
-    """
-    _validate_rwr_parameters(alpha, tol, max_iter)
+def _prepare_rwr_operator(graph: nx.Graph) -> tuple[str, list[str], dict[str, int], sparse.csr_matrix]:
+    """Build/cache the symmetric-normalized operator for an immutable graph state."""
     nodes = list(graph.nodes)
-    if not nodes:
-        return {}, 0
-    absent = [seed for seed in seeds if seed not in graph]
-    if absent:
-        raise ValueError(f"Target gene not found: {absent[0]}")
+    signature_rows = [("N", repr(node)) for node in nodes]
+    signature_rows.extend(
+        ("E", *sorted((repr(a), repr(b))), float(attrs.get("tissue_weight", attrs.get("weight", 1.0))))
+        for a, b, attrs in graph.edges(data=True)
+    )
+    signature = hashlib.sha256(repr(sorted(signature_rows)).encode("utf-8")).hexdigest()
+    cached = _RWR_OPERATOR_CACHE.get(signature)
+    if cached is not None:
+        cached_nodes, cached_index, transition = cached
+        return signature, cached_nodes, cached_index, transition
+
     index = {node: i for i, node in enumerate(nodes)}
     row_indices: list[int] = []
     col_indices: list[int] = []
@@ -58,12 +61,33 @@ def _symmetric_rwr(graph: nx.Graph, seeds: list[str], *, alpha: float = RWR_ALPH
             col_indices.append(ia)
             edge_weights.append(weight)
             degree[ib] += weight
-    inverse_sqrt_degree = np.zeros_like(degree)
-    nonzero = degree > 0
-    inverse_sqrt_degree[nonzero] = 1.0 / np.sqrt(degree[nonzero])
     adjacency = sparse.csr_matrix((edge_weights, (row_indices, col_indices)), shape=(len(nodes), len(nodes)))
-    transition = sparse.diags(inverse_sqrt_degree) @ adjacency @ sparse.diags(inverse_sqrt_degree)
+    # Give each dangling node a self-loop so every column remains stochastic.
+    dangling = np.flatnonzero(degree == 0)
+    if dangling.size:
+        adjacency = adjacency + sparse.csr_matrix(
+            (np.ones(dangling.size), (dangling, dangling)), shape=adjacency.shape
+        )
+        degree[dangling] = 1.0
+    transition = (adjacency @ sparse.diags(1.0 / degree)).tocsr()
+    _RWR_OPERATOR_CACHE[signature] = (nodes, index, transition)
+    if len(_RWR_OPERATOR_CACHE) > 16:
+        _RWR_OPERATOR_CACHE.pop(next(iter(_RWR_OPERATOR_CACHE)))
+    return signature, nodes, index, transition
 
+
+def _symmetric_rwr(graph: nx.Graph, seeds: list[str], *, alpha: float = RWR_ALPHA,
+                   tol: float = RWR_TOL, max_iter: int = RWR_MAX_ITER,
+                   solver: Literal["power", "direct"] = "power") -> tuple[dict[str, float], int]:
+    """Solve on column-stochastic M=A D^-1, with self-loops at dangling nodes.
+    """
+    _validate_rwr_parameters(alpha, tol, max_iter)
+    _signature, nodes, index, transition = _prepare_rwr_operator(graph)
+    if not nodes:
+        return {}, 0
+    absent = [seed for seed in seeds if seed not in graph]
+    if absent:
+        raise ValueError(f"Target gene not found: {absent[0]}")
     p = np.zeros(len(nodes), dtype=float)
     p[[index[seed] for seed in seeds]] = 1.0 / len(seeds)
     if solver == "direct":
@@ -71,12 +95,18 @@ def _symmetric_rwr(graph: nx.Graph, seeds: list[str], *, alpha: float = RWR_ALPH
                            (1.0 - alpha) * p)
         if not np.all(np.isfinite(solution)):
             raise RuntimeError("Direct RWR solver produced non-finite scores")
+        residual = np.linalg.norm((sparse.eye(len(nodes), format="csr") - alpha * transition) @ solution
+                                  - (1.0 - alpha) * p, ord=1)
+        if not math.isfinite(float(residual)) or residual > min(tol, 1e-9):
+            raise RuntimeError(f"Direct RWR solver residual {residual!r} exceeds tolerance {min(tol, 1e-9)}")
         return dict(zip(nodes, map(float, np.asarray(solution).ravel()))), 1
     if solver != "power":
         raise ValueError("solver must be 'power' or 'direct'")
     scores = p.copy()
     for _ in range(max_iter):
         updated = (1.0 - alpha) * p + alpha * (transition @ scores)
+        if not np.all(np.isfinite(updated)):
+            raise RuntimeError("Power RWR iteration produced non-finite scores")
         diff = float(np.abs(updated - scores).sum())
         scores = updated
         if diff < tol:
@@ -97,7 +127,17 @@ def _compute_differential_rwr(
     seeds = list(target_genes) if isinstance(target_genes, (list, tuple)) else [target_genes]
     if not seeds or len(set(seeds)) != len(seeds):
         raise ValueError("target_genes must contain one or more unique genes")
-    baseline, baseline_iterations = _symmetric_rwr(graph, list(graph.nodes), alpha=alpha, tol=tol, max_iter=max_iter, solver=solver)
+    signature, _nodes, _index, _transition = _prepare_rwr_operator(graph)
+    baseline_key = (signature, alpha, tol, max_iter)
+    baseline_result = _RWR_BASELINE_CACHE.get(baseline_key) if solver == "power" else None
+    if baseline_result is None:
+        baseline_result = _symmetric_rwr(graph, list(graph.nodes), alpha=alpha, tol=tol,
+                                         max_iter=max_iter, solver=solver)
+        if solver == "power":
+            _RWR_BASELINE_CACHE[baseline_key] = baseline_result
+            if len(_RWR_BASELINE_CACHE) > 64:
+                _RWR_BASELINE_CACHE.pop(next(iter(_RWR_BASELINE_CACHE)))
+    baseline, baseline_iterations = baseline_result
     perturbed, perturbed_iterations = _symmetric_rwr(graph, seeds, alpha=alpha, tol=tol, max_iter=max_iter, solver=solver)
     sign = -1.0 if perturbation_type == "inhibition" else 1.0
     return ({str(node): sign * strength * (perturbed[node] - baseline[node]) for node in graph},
@@ -211,8 +251,9 @@ def compute_perturbation_propagation(
     max_iter: int = RWR_MAX_ITER,
     top_n: int = 10,
     ensemble_graphs: dict[int, nx.Graph] | None = None,
+    include_stability: bool = True,
 ) -> dict:
-    """Return default signed RWR shifts and a parameter-grid Target Stability Index."""
+    """Return signed RWR shifts, optionally including the parameter-grid stability ensemble."""
     if perturbation_type not in {"inhibition", "overexpression"}:
         raise ValueError(f"Unsupported propagation perturbation type: {perturbation_type}")
     if not math.isfinite(strength) or not 0 <= strength <= 1:
@@ -223,24 +264,26 @@ def compute_perturbation_propagation(
     response, iterations = _compute_differential_rwr(
         graph, target_node, perturbation_type, strength, alpha=alpha, tol=tol, max_iter=max_iter
     )
-    graph_by_threshold = ensemble_graphs or {800: graph, 900: graph, 950: graph}
-    percentile_ranks: dict[str, list[float]] = {str(node): [] for node in graph}
-    for threshold in (800, 900, 950):
-        scenario_graph = graph_by_threshold.get(threshold, graph)
-        for scenario_alpha in (0.70, 0.85, 0.90):
-            scenario, _ = _compute_differential_rwr(
-                scenario_graph, target_node, perturbation_type, strength,
-                alpha=scenario_alpha, tol=tol, max_iter=max_iter,
-            )
-            common_nodes = [str(node) for node in graph if str(node) in scenario]
-            values = np.asarray([abs(scenario[node]) for node in common_nodes], dtype=float)
-            ranks = rankdata(values, method="average") / max(len(values), 1)
-            for node, percentile in zip(common_nodes, ranks):
-                percentile_ranks[node].append(float(percentile))
-    stability = {
-        gene: max(0.0, min(1.0, 1.0 - float(np.std(ranks, ddof=0)))) if ranks else 0.0
-        for gene, ranks in percentile_ranks.items()
-    }
+    stability: dict[str, float] = {}
+    if include_stability:
+        graph_by_threshold = ensemble_graphs or {800: graph, 900: graph, 950: graph}
+        percentile_ranks: dict[str, list[float]] = {str(node): [] for node in graph}
+        for threshold in (800, 900, 950):
+            scenario_graph = graph_by_threshold.get(threshold, graph)
+            for scenario_alpha in (0.70, 0.85, 0.90):
+                scenario, _ = _compute_differential_rwr(
+                    scenario_graph, target_node, perturbation_type, strength,
+                    alpha=scenario_alpha, tol=tol, max_iter=max_iter,
+                )
+                common_nodes = [str(node) for node in graph if str(node) in scenario]
+                values = np.asarray([abs(scenario[node]) for node in common_nodes], dtype=float)
+                ranks = rankdata(values, method="average") / max(len(values), 1)
+                for node, percentile in zip(common_nodes, ranks):
+                    percentile_ranks[node].append(float(percentile))
+        stability = {
+            gene: max(0.0, min(1.0, 1.0 - float(np.std(ranks, ddof=0)))) if ranks else 0.0
+            for gene, ranks in percentile_ranks.items()
+        }
     ranked_nodes = sorted(
         (node for node in graph if node != target_node and abs(response[str(node)]) > 0),
         key=lambda node: (-abs(response[str(node)]), str(node)),
@@ -252,7 +295,7 @@ def compute_perturbation_propagation(
             "propagation_score": response[str(node)],
             "delta_r": response[str(node)],
             "absolute_score": abs(response[str(node)]),
-            "stability_index": stability.get(str(node), 0.0),
+            "stability_index": stability.get(str(node)),
         }
         for rank, node in enumerate(ranked_nodes[:top_n], start=1)
     ] if strength > 0 else []
@@ -270,7 +313,8 @@ def compute_perturbation_propagation(
         "iterations": iterations,
         "converged": True,
         "ranking_strength_invariant": True,
-        "stability_parameter_grid": {"alpha": [0.70, 0.85, 0.90], "min_confidence": [800, 900, 950]},
+        "stability_parameter_grid": ({"alpha": [0.70, 0.85, 0.90], "min_confidence": [800, 900, 950]}
+                                     if include_stability else {}),
         "interpretation": (
             "Target-centered topological proximity on a fixed confidence-weighted "
             "STRING association network; not an experimentally calibrated biological response."

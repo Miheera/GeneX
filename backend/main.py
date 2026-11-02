@@ -18,13 +18,15 @@ import json
 import logging
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response as FastAPIResponse
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -38,16 +40,20 @@ from analysis.expression_correlation import analyze_structural_expression
 from analysis.open_targets import open_targets
 from models import (
     EdgeModel,
-    AccountRequest,
-    AuthResponse,
+    EmailRequest,
     CandidateDossierResponse,
     CandidateRowModel,
     CandidateTableResponse,
+    DossierPdfRequest,
     LoginRequest,
+    ResetPasswordRequest,
+    SignupRequest,
+    VerifyEmailRequest,
     GraphResponse,
     NodeModel,
     PerturbRequest,
     PerturbResponse,
+    PathwayEnrichmentRequest,
     PropagationResponse,
     SynergyRequest,
     SCOPE_FRAMING,
@@ -61,8 +67,16 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-_CANDIDATE_TABLE_CACHE: dict[tuple[str, str], tuple[int, list[CandidateRowModel]]] = {}
-_CANDIDATE_SIMULATION_LOCKS: dict[tuple[str, str, str], asyncio.Lock] = {}
+_CANDIDATE_TABLE_CACHE: dict[str, tuple[int, list[CandidateRowModel]]] = {}
+_CANDIDATE_SIMULATION_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
+_ATTACK_TOLERANCE_CACHE: dict[tuple[int, str], list[dict]] = {}
+SUPPORTED_CANCERS: dict[str, str] = {
+    "breast": "Breast Cancer (BRCA)",
+    "colorectal": "Colorectal Cancer (COAD)",
+    "lung": "Lung Adenocarcinoma (LUAD)",
+    "ovary": "Ovarian Serous Carcinoma (OV)",
+    "prostate": "Prostate Adenocarcinoma (PRAD)",
+}
 
 
 # ── Lifespan (replaces deprecated @app.on_event) ─────────────────────────────
@@ -92,18 +106,19 @@ app = FastAPI(
 )
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
+_dev_origins = [
+    "http://localhost:3000", "http://localhost:5500", "http://127.0.0.1:5500",
+    "http://localhost:5173", "http://127.0.0.1:3000", "http://localhost:8000",
+    "http://127.0.0.1:8000",
+]
+if os.environ.get("APP_ENV", "").casefold() == "production":
+    _app_url = urlsplit(os.environ.get("APP_URL", "https://localhost"))
+    _cors_origins = [f"{_app_url.scheme}://{_app_url.netloc}"]
+else:
+    _cors_origins = _dev_origins
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",   # React / Next.js dev server
-        "http://localhost:5500",   # VS Code Live Server
-        "http://127.0.0.1:5500",  # Live Server alternate
-        "http://localhost:5173",   # Vite dev server
-        "http://127.0.0.1:3000",
-        "http://localhost:8000",   # Same-origin (static files served here)
-        "http://127.0.0.1:8000",
-        "null",                    # file:// origin (local dev fallback)
-    ],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -112,20 +127,21 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def require_jwt_for_api(request: Request, call_next):
-    """Protect analysis APIs while leaving registration and login public."""
-    public_paths = {"/api/auth/register", "/api/auth/login"}
-    if request.url.path.startswith("/api/") and request.url.path not in public_paths:
-        authorization = request.headers.get("authorization", "")
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() != "bearer" or not token:
-            token = request.cookies.get("genx_access", "")
-        if not token:
-            return JSONResponse({"detail": "Sign in is required to use the GenX API."}, status_code=401)
-        try:
-            request.state.user = auth_module.decode_access_token(token)
-        except HTTPException as exc:
-            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+async def require_session_for_api(request: Request, call_next):
+    """Require a revocable server-side session for every private API route."""
+    public_paths = {
+        "/api/auth/signup", "/api/auth/login", "/api/auth/logout",
+        "/api/auth/verify-email", "/api/auth/resend-verification",
+        "/api/auth/forgot-password", "/api/auth/reset-password",
+    }
+    if request.url.path.startswith("/api/"):
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("x-genx-request") != "1":
+            return JSONResponse({"detail": "This request could not be verified. Refresh the page and try again."}, status_code=403)
+        if request.url.path not in public_paths:
+            user = auth_module.get_session_user(request.cookies.get("genx_session"))
+            if not user:
+                return JSONResponse({"detail": "Sign in is required to use the GenX API."}, status_code=401)
+            request.state.user = user
     return await call_next(request)
 
 
@@ -138,40 +154,154 @@ async def attach_scope_header(request: Request, call_next):
     return response
 
 
-@app.post("/api/auth/register", response_model=AuthResponse, tags=["Authentication"])
-async def register_account(request: AccountRequest, response: Response):
-    """Create an account for an institution and issue an eight-hour JWT."""
-    user = auth_module.create_user(request.institution, request.email, request.password)
-    _set_auth_cookie(response, auth_module.issue_access_token(user))
-    return AuthResponse(user=user)
+def _set_session_cookie(response: Response, raw_id: str, expires_at: int, remember: bool) -> None:
+    cookie_options = {"key": "genx_session", "value": raw_id, "httponly": True,
+        "secure": os.environ.get("COOKIE_SECURE", "true" if os.environ.get("APP_ENV", "").casefold() == "production" else "false").casefold() == "true",
+                      "samesite": "lax", "path": "/"}
+    if remember:
+        cookie_options["max_age"] = max(0, expires_at - int(time.time()))
+    response.set_cookie(**cookie_options)
 
 
-@app.post("/api/auth/login", response_model=AuthResponse, tags=["Authentication"])
-async def login_account(request: LoginRequest, response: Response):
-    """Authenticate with the institutional email and password."""
-    user = auth_module.authenticate_user(request.email, request.password)
-    _set_auth_cookie(response, auth_module.issue_access_token(user))
-    return AuthResponse(user=user)
+@app.post("/api/auth/signup", tags=["Authentication"])
+async def signup_account(request: SignupRequest, http_request: Request):
+    email = request.email.strip().lower()
+    auth_module._limit("signup", http_request, email)
+    created = auth_module.create_account(request.name, email, request.institution, request.password)
+    if not created:
+        auth_module._try_send_email(email, "Your GenX account already exists", "Someone tried to create another GenX account with this email. If that was you, sign in or request a password reset.\n")
+    return {"message": auth_module.SIGNUP_GENERIC}
 
 
-def _set_auth_cookie(response: Response, token: str) -> None:
-    response.set_cookie(
-        key="genx_access", value=token, httponly=True,
-        secure=os.environ.get("GENX_COOKIE_SECURE", "false").lower() == "true",
-        samesite="strict", max_age=auth_module.TOKEN_TTL_SECONDS, path="/api",
-    )
+@app.post("/api/auth/login", tags=["Authentication"])
+async def login_account(request: LoginRequest, http_request: Request, response: Response):
+    email = request.email.strip().lower()
+    auth_module._limit("login", http_request, email)
+    user = auth_module.authenticate_user(email, request.password)
+    raw_id, expires_at = auth_module.create_session(user, http_request, request.remember_me)
+    _set_session_cookie(response, raw_id, expires_at, request.remember_me)
+    return {"user": user}
 
 
 @app.post("/api/auth/logout", tags=["Authentication"])
-async def logout_account(response: Response):
-    response.delete_cookie("genx_access", path="/api", httponly=True, samesite="strict")
+async def logout_account(http_request: Request, response: Response):
+    auth_module.delete_session(http_request.cookies.get("genx_session"))
+    response.delete_cookie("genx_session", path="/", httponly=True, samesite="lax")
     return {"status": "signed_out"}
 
 
 @app.get("/api/auth/me", tags=["Authentication"])
 async def current_account(request: Request):
-    """Return the identity attached to the caller's valid JWT."""
-    return {"id": int(request.state.user["sub"]), "institution": request.state.user["institution"], "email": request.state.user["email"]}
+    """Return the identity attached to the caller's active session."""
+    return request.state.user
+
+
+@app.post("/api/auth/verify-email", tags=["Authentication"])
+async def verify_email(request: VerifyEmailRequest):
+    if not auth_module.verify_email(request.token):
+        raise HTTPException(status_code=410, detail="This verification link is invalid or expired. Request a new link.")
+    return {"message": "Your email is verified."}
+
+
+@app.post("/api/auth/resend-verification", tags=["Authentication"])
+async def resend_verification(request: EmailRequest, http_request: Request):
+    email = request.email.strip().lower()
+    auth_module._limit("resend-verification", http_request, email)
+    auth_module.resend_verification(email)
+    return {"message": "If your account needs verification, a new link is on its way."}
+
+
+@app.post("/api/auth/forgot-password", tags=["Authentication"])
+async def forgot_password(request: EmailRequest, http_request: Request):
+    email = request.email.strip().lower()
+    auth_module._limit("forgot-password", http_request, email)
+    auth_module.forgot_password(email)
+    return {"message": auth_module.EMAIL_GENERIC}
+
+
+@app.post("/api/auth/reset-password", tags=["Authentication"])
+async def reset_password(request: ResetPasswordRequest):
+    if not auth_module.reset_password(request.token, request.newPassword):
+        raise HTTPException(status_code=410, detail="This reset link is invalid or expired. Send a new link.")
+    return {"message": "Your password has been reset. Sign in with your new password."}
+
+
+@app.get("/api/profile")
+async def profile_get(request: Request):
+    return auth_module.profile_for_user(request.state.user["id"])
+
+
+@app.patch("/api/profile")
+async def profile_update(payload: dict, request: Request):
+    return auth_module.update_profile(request.state.user["id"], payload.get("name", ""), payload.get("institution"), payload.get("researchArea"))
+
+
+@app.post("/api/profile/change-password")
+async def profile_change_password(payload: dict, request: Request):
+    auth_module._limit("change-password", request, request.state.user["email"])
+    auth_module.change_password(request.state.user["id"], payload.get("currentPassword", ""), payload.get("newPassword", ""), request.cookies.get("genx_session"))
+    return {"message": "Your password was changed."}
+
+
+@app.get("/api/profile/sessions")
+async def profile_sessions(request: Request):
+    return {"sessions": auth_module.list_sessions(request.state.user["id"], request.cookies.get("genx_session"))}
+
+
+@app.delete("/api/profile/sessions/{session_id}")
+async def profile_revoke_session(session_id: str, request: Request):
+    if not auth_module.revoke_session(request.state.user["id"], session_id): raise HTTPException(status_code=404, detail="Session not found.")
+    return {"status": "signed_out"}
+
+
+@app.delete("/api/profile/sessions")
+async def profile_revoke_others(request: Request):
+    auth_module.revoke_other_sessions(request.state.user["id"], request.cookies.get("genx_session"))
+    return {"status": "other_sessions_signed_out"}
+
+
+@app.get("/api/profile/preferences")
+async def profile_preferences(request: Request):
+    return auth_module.preferences(request.state.user["id"])
+
+
+@app.put("/api/profile/preferences")
+async def profile_save_preferences(payload: dict, request: Request):
+    return auth_module.save_preferences(request.state.user["id"], payload)
+
+
+@app.get("/api/profile/analyses/summary")
+async def profile_analysis_summary():
+    return {"count": 0, "lastRunAt": None, "recent": []}
+
+
+@app.get("/api/profile/export")
+async def profile_export(request: Request):
+    data = {"profile": auth_module.profile_for_user(request.state.user["id"]), "preferences": auth_module.preferences(request.state.user["id"]), "analyses": {"count": 0, "lastRunAt": None, "recent": []}}
+    return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="genx-profile-export.json"'})
+
+
+@app.delete("/api/profile")
+async def profile_delete(payload: dict, request: Request, response: Response):
+    if payload.get("email", "").strip().lower() != request.state.user["email"] or not auth_module.verify_user_password(request.state.user["id"], payload.get("password", "")):
+        raise HTTPException(status_code=401, detail="Email or password is incorrect.")
+    auth_module.admin_delete_user(request.state.user["email"])
+    response.delete_cookie("genx_session", path="/", httponly=True, samesite="lax")
+    return {"message": "Your account has been deleted."}
+
+
+@app.get("/auth", include_in_schema=False)
+@app.get("/auth/{auth_path:path}", include_in_schema=False)
+async def auth_page(auth_path: str = ""):
+    page = FileResponse(Path(__file__).parents[1] / "frontend" / "auth.html")
+    page.headers["Referrer-Policy"] = "no-referrer"
+    page.headers["Cache-Control"] = "no-store"
+    return page
+
+
+@app.get("/profile", include_in_schema=False)
+async def profile_page():
+    return FileResponse(Path(__file__).parents[1] / "frontend" / "profile.html", headers={"Cache-Control": "no-store"})
 
 
 
@@ -179,11 +309,35 @@ async def current_account(request: Request):
 # ─────────────────────────────────────────────────────────────────────────────
 # ENDPOINT 1 — GET /api/graph/{cancer_type}
 # ─────────────────────────────────────────────────────────────────────────────
+@app.get("/api/config/cancers", tags=["Graph"])
+async def get_cancer_configuration() -> dict:
+    """Return configured cohorts with counts derived from their current tables."""
+    cancers = []
+    for cancer, label in SUPPORTED_CANCERS.items():
+        try:
+            rows = _candidate_table_rows(cancer)
+            simulated = sum(row.simulated for row in rows)
+            node_count = len(rows)
+        except HTTPException as exc:
+            if exc.status_code != 503:
+                raise
+            node_count = simulated = 0
+        cancers.append({
+            "id": cancer,
+            "label": label,
+            "node_count": node_count,
+            "simulated_count": simulated,
+        })
+    return {"supported_cancers": cancers, "default": "breast"}
+
+
 @app.get("/api/config/seeds", tags=["Graph"])
-async def get_seed_configuration() -> dict:
+async def get_seed_configuration(cancer: str = "breast") -> dict:
     """Expose the checked-in graph provenance used by the client overview."""
     try:
-        return graph_loader.load_seed_config()
+        return graph_loader.load_seed_config(_resolve_cancer(cancer))
+    except HTTPException:
+        raise
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         logger.exception("Seed gene configuration could not be loaded")
         raise HTTPException(status_code=500, detail="Seed gene configuration is invalid or unavailable.") from exc
@@ -195,25 +349,30 @@ async def get_seed_configuration() -> dict:
     summary="Fetch the full gene interaction graph",
     tags=["Graph"],
 )
-async def get_graph(cancer_type: str, coverage: Literal["observed", "imputed"] | None = None) -> GraphResponse:
+async def get_graph(cancer_type: str) -> GraphResponse:
     """
     Return the full graph as a node-link JSON suitable for D3 rendering.
 
-    Currently only **breast_cancer** is supported.  Other cancer types will
-    return a 404 until additional CSV files are added.
+    Graph artifacts and seed configuration are selected by cohort.
     """
-    # `/api/graph/load` is the stable workbench alias for the current breast graph.
-    supported = {"breast_cancer", "load"}
-    if cancer_type not in supported:
+    # Preserve the historic route names while making cohort IDs canonical.
+    aliases = {"breast_cancer": "breast", "load": "breast"}
+    cancer = aliases.get(cancer_type.strip().lower(), cancer_type.strip().lower())
+    if cancer not in SUPPORTED_CANCERS:
         raise HTTPException(
             status_code=404,
             detail=(
                 f"Cancer type '{cancer_type}' is not supported. "
-                f"Supported types: {sorted(supported)}"
+                f"Supported types: {sorted(SUPPORTED_CANCERS)}"
             ),
         )
 
-    G = graph_loader.get_graph_for_coverage(coverage) if coverage else graph_loader.G
+    try:
+        G = graph_loader.load_graph(cancer)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=f"Graph data for {cancer} is not available.") from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail=f"Graph data for {cancer} could not be loaded.") from exc
     if G.number_of_nodes() == 0:
         raise HTTPException(status_code=503, detail="Graph data is not available.")
 
@@ -223,7 +382,6 @@ async def get_graph(cancer_type: str, coverage: Literal["observed", "imputed"] |
             label=attrs.get("label", node),
             degree=attrs.get("degree", G.degree(node)),
             disease_score=attrs.get("disease_score"),
-            expression_source=attrs.get("expression_source"),
         )
         for node, attrs in G.nodes(data=True)
     ]
@@ -240,17 +398,17 @@ async def get_graph(cancer_type: str, coverage: Literal["observed", "imputed"] |
         for u, v, data in G.edges(data=True)
     ]
 
-    return GraphResponse(
-        nodes=nodes, edges=edges,
-        expression_coverage_mode=G.graph.get("expression_coverage_mode"),
-        expression_observed_count=G.graph.get("expression_observed_count"),
-        expression_imputed_count=G.graph.get("expression_imputed_count"),
-    )
+    return GraphResponse(nodes=nodes, edges=edges, expression_provenance=G.graph.get("expression_provenance", {}))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # ENDPOINT 2 — POST /api/perturb
 # ─────────────────────────────────────────────────────────────────────────────
+def _run_cancer_knockout(graph, gene_id: str, strength: float) -> dict:
+    perturb_module.precompute_baseline(graph)
+    return perturb_module.run_perturbation(graph, gene_id, "knockout", strength)
+
+
 @app.post(
     "/api/perturb/knockout",
     response_model=PerturbResponse | PropagationResponse,
@@ -273,7 +431,11 @@ async def perturb_gene(request: PerturbRequest) -> PerturbResponse | Propagation
     """
     Run a virtual topological knockout or fixed-graph confidence-weighted RWR.
     """
-    G = graph_loader.G
+    cancer = _resolve_cancer(request.cancer)
+    try:
+        G = graph_loader.G if cancer == "breast" else await run_in_threadpool(graph_loader.load_graph, cancer)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail=f"Graph data for {cancer} is not available.") from exc
 
     # ── 404 if gene not in graph ──
     if request.gene_id not in G:
@@ -286,23 +448,18 @@ async def perturb_gene(request: PerturbRequest) -> PerturbResponse | Propagation
     try:
         if request.perturbation_type == "knockout":
             result = await run_in_threadpool(
-                perturb_module.run_perturbation,
-                G=G,
-                gene_id=request.gene_id,
-                perturbation_type="knockout",
-                strength=request.strength,
+                _run_cancer_knockout, G, request.gene_id, request.strength,
             )
             return PerturbResponse(**result)
         def calculate_propagation():
-            ensemble_graphs = None
-            if G.graph.get("expression_coverage_mode") in {"observed", "imputed"}:
-                ensemble_graphs = {
-                    threshold: graph_loader.get_graph_at_threshold(threshold, G)
-                    for threshold in (800, 900, 950)
-                }
+            ensemble_graphs = ({
+                threshold: graph_loader.get_graph_at_threshold(threshold, G)
+                for threshold in (800, 900, 950)
+            } if request.include_stability else None)
             return compute_perturbation_propagation(
                 G, request.gene_id, request.perturbation_type, request.strength,
                 ensemble_graphs=ensemble_graphs,
+                include_stability=request.include_stability,
             )
         result = await run_in_threadpool(calculate_propagation)
     except Exception as exc:
@@ -333,7 +490,11 @@ async def combinatorial_synergy(request: SynergyRequest) -> dict:
     STRING confidence-weighted graph.  It is **not** synthetic lethality
     evidence and has not been calibrated against experimental data.
     """
-    G = graph_loader.G
+    cancer = _resolve_cancer(request.cancer)
+    try:
+        G = graph_loader.G if cancer == "breast" else await run_in_threadpool(graph_loader.load_graph, cancer)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail=f"Graph data for {cancer} is not available.") from exc
     for gid in (request.gene_a, request.gene_b):
         if gid not in G:
             raise HTTPException(status_code=404, detail=f"Gene not found: {gid}")
@@ -354,6 +515,7 @@ async def combinatorial_synergy(request: SynergyRequest) -> dict:
     top_n = min(request.top_n, len(scores))
     ranked = sorted(scores.items(), key=lambda kv: -abs(kv[1]))[:top_n]
     return {
+        "cancer": cancer,
         "gene_a": request.gene_a,
         "gene_b": request.gene_b,
         **evidence,
@@ -376,14 +538,25 @@ async def attack_tolerance_analysis(
     strategy: Literal["degree", "betweenness", "random"],
 ):
     """Run attack-tolerance analysis on a copy of the loaded graph."""
+    graph = graph_loader.G
+    cache_key = (id(graph), strategy)
+    cached = _ATTACK_TOLERANCE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     try:
-        result = analyze_attack_tolerance(
-            graph_loader.G,
-            strategy=strategy,
-            n_random_trials=50,
+        # This CPU-heavy analysis must not run on the event loop: doing so can
+        # interrupt unrelated API requests and cause the browser to report
+        # "Failed to fetch" even though the analysis is still running.
+        result = await run_in_threadpool(
+            analyze_attack_tolerance,
+            graph,
+            strategy,
+            50,
+            report_points=30,
         )
         if isinstance(result, dict):
             result["scope_framing"] = SCOPE_FRAMING
+        _ATTACK_TOLERANCE_CACHE[cache_key] = result
         return result
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -487,156 +660,177 @@ async def dgidb_interaction_analysis(top_n: int = 20):
         raise HTTPException(status_code=500, detail=f"Analysis error: {str(exc)}") from exc
 
 
-def _candidate_table_rows(coverage: str, cancer: str = "breast") -> list[CandidateRowModel]:
-    """Load cache keyed by both cancer and expression coverage."""
-    path = Path(__file__).parent / "data" / "analysis_outputs" / f"candidate_table_{cancer}_{coverage}.csv"
+def _candidate_table_rows(cancer: str = "breast") -> list[CandidateRowModel]:
+    """Load the canonical candidate table, scoped by cancer."""
+    path = _candidate_csv_path(cancer)
     if not path.exists():
-        raise HTTPException(
-            status_code=503,
-            detail=f"Candidate table for {cancer}/{coverage} is not available. Build it with pipeline/build_candidate_table.py --cancer {cancer} --coverage {coverage}.",
-        )
+        raise HTTPException(status_code=503, detail=f"Candidate table for {cancer} is not available yet.")
     modified = path.stat().st_mtime_ns
-    cache_key = (cancer, coverage)
-    cached = _CANDIDATE_TABLE_CACHE.get(cache_key)
+    cached = _CANDIDATE_TABLE_CACHE.get(cancer)
     if cached and cached[0] == modified:
         return cached[1]
     rows: list[CandidateRowModel] = []
+    def fl(row, key): return float(row[key]) if row.get(key) not in {None, ""} else None
+    def it(row, key): return int(row[key]) if row.get(key) not in {None, ""} else None
     try:
         with path.open(newline="", encoding="utf-8") as source:
             for row in csv.DictReader(source):
-                raw_tpm = row.get("median_tpm", "")
-                def optional_float(key: str):
-                    return float(row[key]) if row.get(key) not in {None, ""} else None
-                def optional_int(key: str):
-                    return int(row[key]) if row.get(key) not in {None, ""} else None
                 rows.append(CandidateRowModel(
                     gene_symbol=row["gene_symbol"], simulated=(row.get("simulated") or "false").casefold() in {"true", "1", "yes"},
-                    impact_score=optional_float("impact_score"), delta_bc_rank=optional_int("delta_bc_rank"),
-                    delta_bc_total_abs=optional_float("delta_bc_total_abs"), rwr_total_abs_delta=optional_float("rwr_total_abs_delta"),
-                    rwr_total_abs_delta_with_self=optional_float("rwr_total_abs_delta_with_self"), rwr_self_abs_delta=optional_float("rwr_self_abs_delta"),
-                    rwr_n_shifted=optional_int("rwr_n_shifted"), rwr_n_shifted_1e4_max=optional_int("rwr_n_shifted_1e4_max"),
-                    rwr_n_shifted_5pct_max=optional_int("rwr_n_shifted_5pct_max"), rwr_n_shifted_10pct_max=optional_int("rwr_n_shifted_10pct_max"),
-                    rwr_participation_ratio_mean=optional_float("rwr_participation_ratio_mean"), rwr_participation_ratio_std=optional_float("rwr_participation_ratio_std"),
-                    rank_pct_mean=optional_float("rank_pct_mean"), rank_pct_std=optional_float("rank_pct_std"),
-                    rwr_total_abs_delta_degree_resid_pct=optional_float("rwr_total_abs_delta_degree_resid_pct"),
-                    impact_score_degree_resid_pct=optional_float("impact_score_degree_resid_pct"),
-                    rank_pct_mean_degree_resid_pct=optional_float("rank_pct_mean_degree_resid_pct"),
-                    tsi_target=optional_float("tsi_target"), tsi_band=row.get("tsi_band") or None,
-                    median_tpm=float(raw_tpm) if raw_tpm not in {None, ""} else None,
-                    expression_source=row.get("expression_source") or "unavailable", n_interactions=int(row.get("n_interactions") or 0),
-                    drug_names=[name for name in (row.get("drug_names") or "").split("|") if name],
-                    has_approved_drug=(row.get("has_approved_drug") or "").strip().casefold() in {"true", "1", "yes"},
+                    impact_score=fl(row,"impact_score"), delta_bc_rank=it(row,"delta_bc_rank"), delta_bc_total_abs=fl(row,"delta_bc_total_abs"),
+                    rwr_total_abs_delta=fl(row,"rwr_total_abs_delta"), rwr_total_abs_delta_with_self=fl(row,"rwr_total_abs_delta_with_self"),
+                    rwr_self_abs_delta=fl(row,"rwr_self_abs_delta"), rwr_n_shifted=it(row,"rwr_n_shifted"), rwr_n_shifted_1e4_max=it(row,"rwr_n_shifted_1e4_max"),
+                    rwr_n_shifted_5pct_max=it(row,"rwr_n_shifted_5pct_max"), rwr_n_shifted_10pct_max=it(row,"rwr_n_shifted_10pct_max"),
+                    rwr_participation_ratio_mean=fl(row,"rwr_participation_ratio_mean"), rwr_participation_ratio_std=fl(row,"rwr_participation_ratio_std"),
+                    rank_pct_mean=fl(row,"rank_pct_mean"), rank_pct_std=fl(row,"rank_pct_std"),
+                    rwr_total_abs_delta_degree_resid_pct=fl(row,"rwr_total_abs_delta_degree_resid_pct"), impact_score_degree_resid_pct=fl(row,"impact_score_degree_resid_pct"),
+                    rank_pct_mean_degree_resid_pct=fl(row,"rank_pct_mean_degree_resid_pct"), tsi_target=fl(row,"tsi_target"), tsi_band=row.get("tsi_band") or None,
+                    median_tpm=fl(row,"median_tpm"), has_observed_expression=(row.get("has_observed_expression") or "true").casefold() in {"true","1","yes"}, n_interactions=int(row.get("n_interactions") or 0),
+                    drug_names=[n for n in (row.get("drug_names") or "").split("|") if n], has_approved_drug=(row.get("has_approved_drug") or "").casefold() in {"true","1","yes"},
                     top50_signed_response_genes=json.loads(row["top50_signed_response_genes"]) if row.get("top50_signed_response_genes") else None,
-                    degree=int(row.get("degree") or 0), network_centrality=float(row.get("network_centrality") or 0),
-                    cheap_score=optional_float("cheap_score"), sample_stratum=row.get("sample_stratum") or "full_cohort",
-                    is_seed=(row.get("is_seed") or "").strip().casefold() in {"true", "1", "yes"},
-                    is_top_degree=(row.get("is_top_degree") or "").strip().casefold() in {"true", "1", "yes"},
+                    degree=int(row.get("degree") or 0), network_centrality=float(row.get("network_centrality") or 0), cheap_score=fl(row,"cheap_score"),
+                    sample_stratum=row.get("sample_stratum") or "full_cohort", is_seed=(row.get("is_seed") or "").casefold() in {"true","1","yes"},
+                    is_top_degree=(row.get("is_top_degree") or "").casefold() in {"true","1","yes"},
                 ))
     except (OSError, KeyError, TypeError, ValueError) as exc:
         logger.exception("Candidate table is malformed: %s", path)
         raise HTTPException(status_code=500, detail="Candidate table is malformed or unreadable.") from exc
-    _CANDIDATE_TABLE_CACHE[cache_key] = (modified, rows)
+    _CANDIDATE_TABLE_CACHE[cancer] = (modified, rows)
     return rows
 
 
-def _candidate_csv_path(coverage: str, cancer: str, suffix: str = "") -> Path:
-    return Path(__file__).parent / "data" / "analysis_outputs" / f"candidate_table_{cancer}_{coverage}{suffix}.csv"
+def _candidate_csv_path(cancer: str, suffix: str = "") -> Path:
+    return Path(__file__).parent / "data" / "analysis_outputs" / f"candidate_table_{cancer}{suffix}.csv"
 
 
-def _resolve_coverage(coverage: str | None) -> str:
-    mode = (coverage or os.environ.get("GENX_EXPRESSION_COVERAGE", graph_loader.EXPRESSION_COVERAGE_MODE)).strip().lower()
-    if mode not in {"observed", "imputed"}:
-        raise HTTPException(status_code=422, detail="coverage must be 'observed' or 'imputed'")
-    return mode
+def _candidate_pool_count(cancer: str) -> int | None:
+    path = _candidate_csv_path(cancer, "_pool")
+    if not path.exists():
+        return None
+    try:
+        with path.open(newline="", encoding="utf-8") as source:
+            return sum(1 for _ in csv.DictReader(source))
+    except (OSError, csv.Error):
+        logger.exception("Could not read candidate pool count from %s", path)
+        return None
 
 
 def _resolve_cancer(cancer: str | None) -> str:
     name = (cancer or "breast").strip().lower()
-    if not re.fullmatch(r"[a-z0-9_-]+", name):
-        raise HTTPException(status_code=422, detail="cancer must be a simple configured name")
+    if name not in SUPPORTED_CANCERS:
+        raise HTTPException(status_code=422, detail=f"Unsupported cancer type. Choose one of: {', '.join(SUPPORTED_CANCERS)}")
     return name
 
 
 @app.get("/api/candidates", response_model=CandidateTableResponse, tags=["Candidates"])
-async def candidate_table(coverage: Literal["observed", "imputed"] | None = None,
-                          cancer: str = "breast") -> CandidateTableResponse:
-    """Return all graph genes; rank percentiles and TSI exist only for the simulated pool and are pool-relative."""
-    mode = _resolve_coverage(coverage)
+async def candidate_table(cancer: str = "breast") -> CandidateTableResponse:
     cancer_name = _resolve_cancer(cancer)
-    rows = _candidate_table_rows(mode, cancer_name)
-    return CandidateTableResponse(coverage=mode, cancer=cancer_name, count=len(rows), rows=rows)
+    rows = _candidate_table_rows(cancer_name)
+    return CandidateTableResponse(cancer=cancer_name, count=len(rows),
+                                  pool_count=_candidate_pool_count(cancer_name), rows=rows)
 
 
 @app.get("/api/candidates/dev/cheap", response_model=CandidateTableResponse, tags=["Candidates"])
-async def cheap_candidate_table(coverage: Literal["observed", "imputed"] | None = None,
-                                cancer: str = "breast") -> CandidateTableResponse:
-    """Development view of the simulation-free all-node table."""
-    mode, cancer_name = _resolve_coverage(coverage), _resolve_cancer(cancer)
-    path = _candidate_csv_path(mode, cancer_name)
-    if not path.exists():
+async def cheap_candidate_table(cancer: str = "breast") -> CandidateTableResponse:
+    cancer_name = _resolve_cancer(cancer)
+    if not _candidate_csv_path(cancer_name).exists():
         raise HTTPException(status_code=503, detail="Cheap candidate table is not available yet.")
-    # Reuse the typed loader/cache, which reads the cheap table before pool builds
-    # and the merged cheap+simulation table after a pool build completes.
-    rows = _candidate_table_rows(mode, cancer_name)
-    return CandidateTableResponse(coverage=mode, cancer=cancer_name, count=len(rows), rows=rows)
+    rows = _candidate_table_rows(cancer_name)
+    return CandidateTableResponse(cancer=cancer_name, count=len(rows),
+                                  pool_count=_candidate_pool_count(cancer_name), rows=rows)
 
 
 @app.get("/api/candidates/dev/pool", tags=["Candidates"])
 @app.get("/api/candidates/dev/pool.csv", tags=["Candidates"])
-async def candidate_pool_csv(coverage: Literal["observed", "imputed"] | None = None,
-                             cancer: str = "breast"):
-    """Download the completed simulated-pool CSV for development inspection."""
-    mode, cancer_name = _resolve_coverage(coverage), _resolve_cancer(cancer)
-    path = _candidate_csv_path(mode, cancer_name, "_pool")
+async def candidate_pool_csv(cancer: str = "breast"):
+    cancer_name = _resolve_cancer(cancer)
+    path = _candidate_csv_path(cancer_name, "_pool")
     if not path.exists():
         raise HTTPException(status_code=503, detail="Candidate simulation pool is not available yet.")
     return FileResponse(path, media_type="text/csv", filename=path.name)
 
 
 @app.get("/api/candidates/{gene}", response_model=CandidateDossierResponse, tags=["Candidates"])
-async def candidate_dossier(gene: str, coverage: Literal["observed", "imputed"] | None = None,
-                            cancer: str = "breast") -> CandidateDossierResponse:
-    """Return one candidate's precomputed dossier for the selected coverage."""
-    mode = _resolve_coverage(coverage)
+async def candidate_dossier(gene: str, cancer: str = "breast") -> CandidateDossierResponse:
     cancer_name = _resolve_cancer(cancer)
-    rows = _candidate_table_rows(mode, cancer_name)
-    row = next((item for item in rows if item.gene_symbol.casefold() == gene.strip().casefold()), None)
+    row = next((item for item in _candidate_table_rows(cancer_name) if item.gene_symbol.casefold() == gene.strip().casefold()), None)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Candidate not found: {gene}")
-    return CandidateDossierResponse(**row.model_dump(), coverage=mode, cancer=cancer_name)
+    return CandidateDossierResponse(**row.model_dump(), cancer=cancer_name)
+
+
+@app.post("/api/export/dossier-pdf", tags=["Export"])
+async def export_dossier_pdf(request: DossierPdfRequest):
+    cancer = _resolve_cancer(request.cancer)
+    row = next((item for item in _candidate_table_rows(cancer)
+                if item.gene_symbol.casefold() == request.gene.casefold()), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Candidate not found: {request.gene}")
+    from analysis.dossier_pdf import build_dossier_pdf
+    try:
+        content = await run_in_threadpool(build_dossier_pdf, row, cancer_label=SUPPORTED_CANCERS[cancer])
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    filename = f"genx-{cancer}-{request.gene}-target-brief.pdf"
+    return Response(content=content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @app.post("/api/candidates/{gene}/simulate", response_model=CandidateDossierResponse, tags=["Candidates"])
-async def simulate_candidate(gene: str, coverage: Literal["observed", "imputed"] | None = None,
-                             cancer: str = "breast") -> CandidateDossierResponse:
-    """Run knockout plus the nine-cell RWR ensemble for one gene and update its cache row."""
-    mode = _resolve_coverage(coverage)
+async def simulate_candidate(gene: str, cancer: str = "breast") -> CandidateDossierResponse:
     cancer_name = _resolve_cancer(cancer)
     gene_name = gene.strip().upper()
-    lock_key = (cancer_name, mode, gene_name)
+    lock_key = (cancer_name, gene_name)
     lock = _CANDIDATE_SIMULATION_LOCKS.setdefault(lock_key, asyncio.Lock())
     async with lock:
-        rows = _candidate_table_rows(mode, cancer_name)
+        rows = _candidate_table_rows(cancer_name)
         row = next((item for item in rows if item.gene_symbol.casefold() == gene_name.casefold()), None)
         if row is None:
             raise HTTPException(status_code=404, detail=f"Candidate not found: {gene}")
-        # A second request, including one queued behind the first, reuses the
-        # persisted candidate row and does not launch another simulation.
         if row.simulated:
-            return CandidateDossierResponse(**row.model_dump(), coverage=mode, cancer=cancer_name)
+            return CandidateDossierResponse(**row.model_dump(), cancer=cancer_name)
         try:
             from pipeline.build_candidate_table import simulate_single_gene
-            await run_in_threadpool(simulate_single_gene, gene_name, mode, cancer=cancer_name)
+            await run_in_threadpool(simulate_single_gene, gene_name, cancer=cancer_name)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=f"Cancer configuration or graph data not found: {cancer_name}") from exc
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        _CANDIDATE_TABLE_CACHE.pop((cancer_name, mode), None)
-        rows = _candidate_table_rows(mode, cancer_name)
-        row = next((item for item in rows if item.gene_symbol.casefold() == gene_name.casefold()), None)
+        _CANDIDATE_TABLE_CACHE.pop(cancer_name, None)
+        row = next((item for item in _candidate_table_rows(cancer_name) if item.gene_symbol.casefold() == gene_name.casefold()), None)
         if row is None:
             raise HTTPException(status_code=404, detail=f"Candidate not found: {gene}")
-        return CandidateDossierResponse(**row.model_dump(), coverage=mode, cancer=cancer_name)
+        return CandidateDossierResponse(**row.model_dump(), cancer=cancer_name)
+
+
+@app.post("/api/analysis/pathway-enrichment", tags=["Analysis"])
+async def pathway_enrichment(request: PathwayEnrichmentRequest) -> dict:
+    cancer = _resolve_cancer(request.cancer)
+    try:
+        graph = await run_in_threadpool(graph_loader.load_graph, cancer)
+        from analysis.pathway_enrichment import enrich_pathways
+        pathways = await run_in_threadpool(
+            enrich_pathways, request.genes, set(graph.nodes),
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=(
+            "Reactome GMT data is unavailable. Place ReactomePathways.gmt in "
+            "backend/data/pathways/ or set REACTOME_GMT_PATH."
+        )) from exc
+    except (OSError, ValueError) as exc:
+        logger.exception("Reactome pathway enrichment could not be completed")
+        raise HTTPException(status_code=503, detail=f"Reactome pathway data could not be read: {exc}") from exc
+    return {
+        "cancer": cancer,
+        "analysis_type": request.analysis_type,
+        "context": request.context,
+        "query_gene_count": len(set(request.genes) & set(graph.nodes)),
+        "universe_gene_count": graph.number_of_nodes(),
+        "pathways": pathways,
+        "method": "one-sided hypergeometric over-representation with Benjamini-Hochberg FDR correction",
+        "interpretation": "Pathway gene-set enrichment is descriptive overlap, not causal pathway activity or proof of pathway disruption.",
+        "source": "Reactome Pathways Gene Set",
+    }
 
 
 @app.get("/api/analysis/structural-expression", tags=["Analysis"])
@@ -757,4 +951,4 @@ app.mount("/", StaticFiles(directory=str(_frontend_dir), html=True), name="front
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True, access_log=False)

@@ -1,0 +1,7 @@
+threshold,status,error_message,node_count,edge_count,mean_degree,density,n_connected_components,is_fully_connected,processed_graph_csv
+400,success,,860,40460,94.09302325581395,0.10953786176462625,1,True,D:\GenX\backend\data\processed\sweep\breast_cancer_graph_t400.csv
+500,success,,860,30945,71.96511627906976,0.08377778379402767,1,True,D:\GenX\backend\data\processed\sweep\breast_cancer_graph_t500.csv
+600,success,,860,22751,52.90930232558139,0.06159406557110756,1,True,D:\GenX\backend\data\processed\sweep\breast_cancer_graph_t600.csv
+700,success,,860,16906,39.31627906976744,0.04576982429542194,1,True,D:\GenX\backend\data\processed\sweep\breast_cancer_graph_t700.csv
+800,success,,860,12586,29.269767441860466,0.0340742345074045,1,True,D:\GenX\backend\data\processed\sweep\breast_cancer_graph_t800.csv
+900,success,,860,9265,21.546511627906977,0.025083249857866096,1,True,D:\GenX\backend\data\processed\sweep\breast_cancer_graph_t900.csv

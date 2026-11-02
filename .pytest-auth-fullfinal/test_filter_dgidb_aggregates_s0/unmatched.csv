@@ -1,0 +1,2 @@
+raw_gene_symbol,resolved_gene_symbol,n_rows,reason
+NOT_IN_GRAPH,NOT_IN_GRAPH,1,not present in graph after synonym resolution

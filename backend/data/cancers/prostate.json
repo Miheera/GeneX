@@ -1,0 +1,28 @@
+{
+  "cancer": "prostate",
+  "disease": "Prostate Adenocarcinoma",
+  "seed_genes": [
+    "AR",
+    "ATM",
+    "BRCA2",
+    "CCND1",
+    "CDK12",
+    "ERG",
+    "FOXA1",
+    "KMT2D",
+    "MYC",
+    "NCOR1",
+    "PIK3CA",
+    "PTEN",
+    "RB1",
+    "SPOP",
+    "TP53"
+  ],
+  "string_version": "12.0",
+  "min_confidence_score": 900,
+  "nodes_csv": "backend/data/cancers/prostate/expanded_nodes_t900.csv",
+  "edges_csv": "backend/data/cancers/prostate/expanded_graph_t900.csv",
+  "threshold_edges_csv": "backend/data/cancers/prostate/expanded_graph_t900.csv",
+  "expression_csv": "backend/data/cancers/prostate/tcga_expression_scores.csv",
+  "dgidb_csv": "backend/data/cancers/prostate/dgidb_gene_annotations.csv"
+}

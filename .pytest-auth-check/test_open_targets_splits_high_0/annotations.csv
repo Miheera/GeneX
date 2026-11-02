@@ -1,0 +1,5 @@
+gene_symbol,n_interactions,drug_names,has_approved_drug,n_sources,sources
+A,0,,false,0,
+B,1,Drug B,true,1,Source B
+C,0,,false,0,
+H,2,Drug H,true,2,Source A|Source B

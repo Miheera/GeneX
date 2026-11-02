@@ -1,0 +1,4 @@
+gene_symbol,cosmic_tier,breast_annotated,matched_term,is_tier1
+H,1,True,brca|breast,True
+X,1,False,,True
+Y,2,False,,False

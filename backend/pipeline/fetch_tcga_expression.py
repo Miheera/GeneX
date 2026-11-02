@@ -50,7 +50,19 @@ OUTPUT_COLUMNS = [
 ]
 # The graph retains the familiar breast-cancer label HER2, while cBioPortal
 # identifies this gene by its current Hugo symbol, ERBB2.
-GENE_SYMBOL_ALIASES = {"HER2": "ERBB2"}
+# Explicit graph-symbol → current cBioPortal/HGNC symbol aliases. Resolution is
+# still by Entrez ID; the aliases only bridge retired/local graph symbols.
+GENE_SYMBOL_ALIASES = {
+    "HER2": "ERBB2", "CENPJ": "CPAP", "H4-16": "H4C16",
+    "SLC9A3R1": "NHERF1", "OCLN": "OCLN",
+}
+# Curated graph-symbol -> Entrez ID map for symbols that cBioPortal's current
+# HGNC-symbol endpoint does not reliably resolve. Expression records are joined
+# only by these numeric IDs; this map is the documented alias bridge.
+ENTREZ_ID_ALIASES = {
+    "HER2": 2064, "CENPJ": 55835, "H4-16": 121504,
+    "SLC9A3R1": 9368, "OCLN": 100506658,
+}
 
 _BACKEND = Path(__file__).parents[1]
 DEFAULT_GRAPH_PATH = _BACKEND / "data" / "processed" / "expanded_graph_t900.csv"
@@ -175,7 +187,10 @@ def discover_zscore_profiles() -> list[dict[str, str]]:
 
 def fetch_entrez_ids(gene_symbols: list[str]) -> dict[str, int]:
     """Resolve Hugo gene symbols to Entrez IDs, warning for unmapped symbols."""
-    requested_symbols = [GENE_SYMBOL_ALIASES.get(symbol.upper(), symbol) for symbol in gene_symbols]
+    fixed = {symbol.upper(): entrez for symbol, entrez in ENTREZ_ID_ALIASES.items()
+             if symbol.upper() in {s.upper() for s in gene_symbols}}
+    dynamic_symbols = [symbol for symbol in gene_symbols if symbol.upper() not in fixed]
+    requested_symbols = [GENE_SYMBOL_ALIASES.get(symbol.upper(), symbol) for symbol in dynamic_symbols]
     response = _post_json(
         "/genes/fetch",
         requested_symbols,
@@ -183,10 +198,10 @@ def fetch_entrez_ids(gene_symbols: list[str]) -> dict[str, int]:
     )
     if response is None:
         LOGGER.warning("Unable to resolve Entrez IDs; no expression scores will be produced")
-        return {}
+        return fixed
     if not isinstance(response, list):
         LOGGER.warning("Unexpected cBioPortal gene response format; no expression scores will be produced")
-        return {}
+        return fixed
 
     mappings: dict[str, int] = {}
     for item in response:
@@ -203,6 +218,7 @@ def fetch_entrez_ids(gene_symbols: list[str]) -> dict[str, int]:
         for symbol in gene_symbols
         if GENE_SYMBOL_ALIASES.get(symbol.upper(), symbol.upper()) in mappings
     }
+    resolved.update(fixed)
     unmapped = [symbol for symbol in gene_symbols if symbol.upper() not in resolved]
     if unmapped:
         LOGGER.warning("  %d graph genes did not map to Entrez IDs: %s",
@@ -240,7 +256,7 @@ def score_expression(
     entrez_by_symbol: dict[str, int],
     raw_values_by_entrez: dict[int, list[float]],
     zscore_values_by_entrez: dict[int, list[float]],
-) -> list[dict[str, str | int | float]]:
+) -> list[dict[str, str | int | float | None]]:
     """Summarize raw and z-score values for each mapped graph gene."""
     rows: list[dict[str, str | int | float]] = []
     for symbol in gene_symbols:
@@ -249,18 +265,20 @@ def score_expression(
             continue
         raw_values = raw_values_by_entrez.get(entrez_id, [])
         zscore_values = zscore_values_by_entrez.get(entrez_id, [])
-        if not raw_values or not zscore_values:
-            LOGGER.warning("  Missing raw or z-score expression values for %s (Entrez %d)", symbol, entrez_id)
+        if not raw_values:
+            LOGGER.warning("  Missing raw expression values for %s (Entrez %d)", symbol, entrez_id)
             continue
         expression_median = median(raw_values)
-        zscore_median = median(zscore_values)
+        zscore_median = median(zscore_values) if zscore_values else None
+        if zscore_median is None:
+            LOGGER.warning("  Writing raw-only expression row for %s (Entrez %d): no z-score records", symbol, entrez_id)
         overexpression_cutoff = expression_median + pstdev(raw_values)
         pct_overexpressed = 100.0 * sum(value > overexpression_cutoff for value in raw_values) / len(raw_values)
         rows.append({
             "gene_symbol": symbol,
             "entrez_id": entrez_id,
             "median_expression": round(expression_median, 6),
-            "median_zscore": round(zscore_median, 6),
+            "median_zscore": round(zscore_median, 6) if zscore_median is not None else None,
             "pct_overexpressed": round(pct_overexpressed, 6),
             "n_samples": len(zscore_values),
         })

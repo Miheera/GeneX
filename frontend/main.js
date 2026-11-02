@@ -1,121 +1,168 @@
-import { state } from './store.js';
-import { API_BASE, apiFetch } from './api.js';
+import { state, setNodePositionUserScope } from './store.js';
+import { API_BASE, apiFetch, getCancerConfigurations } from './api.js';
 import { loadGraph, refreshCanvasStats, setupNetworkControls, fitGenxNetwork } from './graph.js';
 import { setupPerturbationControls, enterSimulationView, leaveSimulationView } from './views/simulate.js';
 import { setupToleranceControls, setupDruggabilityControls, setupThresholdControls, setupCosmicControls, setupExpressionControls, loadThreshold, loadCosmic, loadDepmapValidation } from './views/discover.js';
 import { setupCandidatePool, loadCandidatePool } from './components/table.js';
+import { get as getApp, set as setApp, setUserScope } from './state.js';
+import { loadCandidateExplorer, setupCandidateExplorer, setupCandidatePagination } from './views/candidates.js';
+import { setupProfileFrame } from './profile-frame.js';
 
-/* ═══════════════════════════════════════════════════════════════════
-   AUTH
-═══════════════════════════════════════════════════════════════════ */
-export function initializeAuth() {
-    const authScreen  = document.getElementById('auth-screen');
-    const appShell    = document.getElementById('app-shell');
-    const authError   = document.getElementById('auth-error');
-    const loginForm   = document.getElementById('login-form');
-    const regForm     = document.getElementById('register-form');
-    const tabLogin    = document.getElementById('auth-tab-login');
-    const tabReg      = document.getElementById('auth-tab-register');
-
-    function showAuthTab(which) {
-        loginForm.hidden = (which !== 'login');
-        regForm.hidden   = (which !== 'register');
-        tabLogin.classList.toggle('active', which === 'login');
-        tabReg.classList.toggle('active',   which === 'register');
-        tabLogin.setAttribute('aria-selected', which === 'login');
-        tabReg.setAttribute('aria-selected',   which === 'register');
-        authError.hidden = true;
-    }
-    tabLogin.addEventListener('click', () => showAuthTab('login'));
-    tabReg.addEventListener(  'click', () => showAuthTab('register'));
-
-    // Check for existing session
-    apiFetch(`${API_BASE}/api/auth/me`)
-        .then(r => r.ok ? r.json() : null)
-        .then(data => {
-            if (data?.institution) {
-                state.currentUser = data;
-                showApp();
-            }
-        })
-        .catch(() => {});
-
-    loginForm.addEventListener('submit', async e => {
-        e.preventDefault();
-        authError.hidden = true;
-        const btn = loginForm.querySelector('button[type=submit]');
-        btn.disabled = true;
-        btn.textContent = 'Signing in…';
-        const form = new FormData(loginForm);
-        try {
-            const res = await apiFetch(`${API_BASE}/api/auth/login`, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body:    JSON.stringify({ email: form.get('email'), password: form.get('password') }),
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'Sign-in failed');
-            state.currentUser = data;
-            showApp();
-        } catch(err) {
-            authError.textContent = err.message;
-            authError.hidden = false;
-        } finally {
-            btn.disabled = false;
-            btn.textContent = 'Sign in to GenX';
-        }
-    });
-
-    regForm.addEventListener('submit', async e => {
-        e.preventDefault();
-        authError.hidden = true;
-        const btn = regForm.querySelector('button[type=submit]');
-        btn.disabled = true;
-        btn.textContent = 'Creating account…';
-        const form = new FormData(regForm);
-        try {
-            const res = await apiFetch(`${API_BASE}/api/auth/register`, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body:    JSON.stringify({
-                    institution: form.get('institution'),
-                    email:       form.get('email'),
-                    password:    form.get('password'),
-                }),
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'Registration failed');
-            state.currentUser = data;
-            showApp();
-        } catch(err) {
-            authError.textContent = err.message;
-            authError.hidden = false;
-        } finally {
-            btn.disabled = false;
-            btn.textContent = 'Create account';
-        }
-    });
-
-    document.getElementById('logout-button').addEventListener('click', async () => {
-        await apiFetch(`${API_BASE}/api/auth/logout`, { method: 'POST' }).catch(() => {});
-        state.currentUser = null;
-        appShell.hidden  = true;
-        authScreen.hidden = false;
-        authError.hidden = true;
-        showAuthTab('login');
-    });
+function reportFrontendCrash(context, error) {
+    console.error('CRITICAL GENX FRONTEND CRASH:', context, error);
+    console.trace(error);
+    const message = `${context}: ${error?.message || 'Unexpected frontend error.'}`;
+    const candidateStatus = document.getElementById('candidate-status');
+    if (candidateStatus) candidateStatus.textContent = message;
+    const graphStatus = document.getElementById('graph-status');
+    if (graphStatus) { graphStatus.textContent = message; graphStatus.hidden = false; }
 }
 
-export function showApp() {
-    document.getElementById('auth-screen').hidden = true;
-    document.getElementById('app-shell').hidden   = false;
-    const inst = state.currentUser?.institution || '';
-    const el   = document.getElementById('signed-in-as');
-    if (el) el.textContent = inst;
-    if (!state.dashboardInitialized) {
-        state.dashboardInitialized = true;
-        initializeDashboard();
+window.addEventListener('error', event => {
+    reportFrontendCrash('Uncaught frontend exception', event.error || new Error(event.message));
+});
+window.addEventListener('unhandledrejection', event => {
+    reportFrontendCrash('Unhandled frontend promise rejection', event.reason instanceof Error ? event.reason : new Error(String(event.reason)));
+});
+
+/* ═══════════════════════════════════════════════════════════════════
+   SESSION GUARD
+═══════════════════════════════════════════════════════════════════ */
+export async function initializeAuth() {
+    const appShell = document.getElementById('app-shell');
+    const requested = `${location.pathname}${location.search}${location.hash}`;
+    try {
+        const response = await apiFetch(`${API_BASE}/api/auth/me`);
+        if (!response.ok) throw new Error('Unauthenticated');
+        state.currentUser = await response.json();
+        setUserScope(state.currentUser.id);
+        setNodePositionUserScope(state.currentUser.id);
+        if (appShell) appShell.hidden = false;
+        const name = document.getElementById('signed-in-as');
+        if (name) name.textContent = state.currentUser.name || '';
+        setupLogout();
+        const avatar = document.getElementById('profile-avatar');
+        if (avatar) {
+            const label = (state.currentUser.name || state.currentUser.email || '?').split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
+            avatar.textContent = label;
+            avatar.dataset.verified = String(Boolean(state.currentUser.emailVerified));
+            setupProfileFrame(state.currentUser);
+        }
+        setupVerificationNotice();
+        if (!state.dashboardInitialized) {
+            state.dashboardInitialized = true;
+            void initializeDashboard().catch(error => reportFrontendCrash('Workbench initialization failed', error));
+        }
+    } catch {
+        const safeNext = requested.startsWith('/') && !requested.startsWith('//') ? requested : '/';
+        location.replace(`/auth?next=${encodeURIComponent(safeNext)}`);
     }
+}
+
+function setupLogout() {
+    document.getElementById('logout-button')?.addEventListener('click', async () => {
+        const button = document.getElementById('logout-button');
+        if (button) { button.disabled = true; button.textContent = 'Signing out…'; }
+        try { await apiFetch(`${API_BASE}/api/auth/logout`, { method: 'POST' }); } catch { /* Local redirect clears stale browser state. */ }
+        state.currentUser = null;
+        setUserScope(null);
+        location.replace('/auth');
+    }, { once: true });
+}
+
+function setupVerificationNotice() {
+    const banner = document.getElementById('email-verify-banner');
+    if (!banner || state.currentUser?.emailVerified) return;
+    banner.hidden = false;
+    document.getElementById('dismiss-verify-banner')?.addEventListener('click', () => { banner.hidden = true; });
+    document.getElementById('resend-verify-button')?.addEventListener('click', async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        button.textContent = 'Sending…';
+        try {
+            const response = await apiFetch(`${API_BASE}/api/auth/resend-verification`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: state.currentUser.email }),
+            });
+            const payload = await response.json();
+            if (!response.ok) throw new Error(payload.detail || 'Could not send the verification email.');
+            button.textContent = 'Email sent';
+        } catch (error) {
+            button.textContent = 'Try again';
+            button.title = error.message;
+            button.disabled = false;
+        }
+    }, { once: true });
+}
+
+async function setupCancerSelector() {
+    const selector = document.getElementById('cancer-type');
+    if (!selector || selector.dataset.bound) return;
+    selector.dataset.bound = 'true';
+    try {
+        const config = await getCancerConfigurations();
+        const cohorts = Array.isArray(config.supported_cancers) ? config.supported_cancers : [];
+        if (!cohorts.length) throw new Error('No cancer cohorts are configured.');
+        selector.replaceChildren(...cohorts.map(cohort => {
+            const option = document.createElement('option');
+            option.value = cohort.id;
+            option.textContent = `${cohort.label} (${Number(cohort.node_count).toLocaleString()} targets)`;
+            return option;
+        }));
+        let preferredCancer = null;
+        try { preferredCancer = localStorage.getItem('genx_default_cancer'); } catch { /* Keep the configured default. */ }
+        const current = cohorts.some(cohort => cohort.id === preferredCancer)
+            ? preferredCancer
+            : cohorts.some(cohort => cohort.id === getApp('activeCancer'))
+                ? getApp('activeCancer') : (config.default || 'breast');
+        setApp('activeCancer', current);
+        state.cancerType = current;
+        selector.value = current;
+        selector.addEventListener('change', () => {
+            void switchCancer(selector.value).catch(error => {
+                reportFrontendCrash(`Switching to ${selector.value} failed`, error);
+                const coverage = document.getElementById('candidate-coverage-status');
+                if (coverage) coverage.textContent = 'Candidate coverage unavailable';
+            });
+        });
+    } catch (error) {
+        const status = document.getElementById('candidate-status');
+        if (status) status.textContent = `Could not load cancer cohorts: ${error.message}`;
+    }
+}
+
+async function switchCancer(cancer) {
+    if (!cancer || cancer === getApp('activeCancer')) return;
+    setApp('activeCancer', cancer);
+    state.cancerType = cancer;
+    state.fullGraphData = null;
+    state.allGeneList = [];
+    state.candidateTableRows = [];
+    state.candidateRowsByGene = new Map();
+    setApp('candidateRows', []);
+    const selector = document.getElementById('cancer-type');
+    if (selector) selector.value = cancer;
+    const scopeNotice = document.getElementById('dataset-scope-notice');
+    if (scopeNotice) scopeNotice.hidden = true;
+    const candidateStatus = document.getElementById('candidate-status');
+    if (candidateStatus) candidateStatus.textContent = `Loading ${cancer} cohort…`;
+    const coverageStatus = document.getElementById('candidate-coverage-status');
+    if (coverageStatus) coverageStatus.textContent = `Loading ${cancer} expression data…`;
+    // Fetch data and graph independently so a slow table response cannot blank
+    // the network canvas (and a slow graph cannot hold up the table).
+    const [candidateResult, poolResult, graphResult] = await Promise.allSettled([
+        loadCandidateExplorer(cancer),
+        loadCandidatePool(cancer),
+        loadGraph(cancer),
+    ]);
+    const genes = new Set(state.allGeneList || []);
+    if (state.selectedNodeId && genes.size && !genes.has(state.selectedNodeId)) {
+        state.selectedNodeId = null;
+        state.selectedGene = null;
+        setApp('selectedGene', null);
+    }
+    const failed = [candidateResult, poolResult, graphResult].find(result => result.status === 'rejected');
+    if (failed && candidateStatus) candidateStatus.textContent = `Could not load ${cancer} cohort: ${failed.reason?.message || 'request failed'}`;
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -128,39 +175,42 @@ export function setupNavigation() {
 }
 
 export function switchView(view) {
-    if (view === state.activeView) return;
-    if (state.activeView === 'perturb' && view !== 'perturb') leaveSimulationView();
-    state.activeView = view;
+    const canonical = ({ explorer: 'discover', perturb: 'simulate', depmap: 'plan' })[view] || view;
+    const legacyView = ({ discover: 'explorer', simulate: 'perturb', plan: 'depmap' })[canonical];
+    if (!legacyView || canonical === getApp('activeView')) return;
+    if (state.activeView === 'perturb' && legacyView !== 'perturb') leaveSimulationView();
+    state.activeView = legacyView;
+    setApp('activeView', canonical);
 
     // Update nav buttons
     document.querySelectorAll('.nav-btn').forEach(btn => {
-        const isActive = btn.dataset.view === view;
+        const isActive = btn.dataset.view === canonical;
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-selected', isActive);
     });
 
     // Show / hide panes
-    const paneMap = { explorer: 'view-explorer', perturb: 'view-perturb', depmap: 'view-depmap' };
+    const paneMap = { discover: 'view-discover', simulate: 'view-simulate', plan: 'view-plan' };
     Object.entries(paneMap).forEach(([v, id]) => {
         const el = document.getElementById(id);
-        if (el) el.hidden = (v !== view);
+        if (el) el.hidden = (v !== canonical);
     });
 
     // Update active class for display:flex
     document.querySelectorAll('.view-pane').forEach(el => {
-        el.classList.toggle('active', el.id === paneMap[view]);
+        el.classList.toggle('active', el.id === paneMap[canonical]);
     });
 
-    if (view === 'perturb') {
+    if (legacyView === 'perturb') {
         enterSimulationView();
-    } else if (view === 'explorer') {
+    } else if (legacyView === 'explorer') {
         state.activeCanvasSvgId = 'network-svg';
-        if (state.fullGraphData) loadGraph(state.cancerType, state.candidateCoverage);
+        if (state.fullGraphData) loadGraph(state.cancerType);
         setTimeout(() => { fitGenxNetwork({ reheat: true }); }, 50);
     }
 
     // Lazy-load depmap on first visit
-    if (view === 'depmap') {
+    if (legacyView === 'depmap') {
         const content = document.getElementById('depmap-content');
         const loading = document.getElementById('depmap-loading');
         if (!content || content.hidden && loading.hidden) {
@@ -169,7 +219,7 @@ export function switchView(view) {
     }
 
     // Analysis links in explorer right panel
-    if (view === 'explorer') {
+    if (legacyView === 'explorer') {
         setTimeout(() => refreshCanvasStats(), 100);
     }
 }
@@ -199,7 +249,8 @@ export function setupAnalysisLinks() {
 
 
 
-export function initializeDashboard() {
+export async function initializeDashboard() {
+  try {
     setupNavigation();
     setupAnalysisLinks();
     setupNetworkControls();
@@ -210,13 +261,21 @@ export function initializeDashboard() {
     setupCosmicControls();
     setupExpressionControls();
     setupCandidatePool();
-    document.getElementById('candidate-coverage')?.addEventListener('change', () => {
-        loadGraph('breast_cancer', state.candidateCoverage);
-    });
-    loadCandidatePool();
-    loadGraph('breast_cancer');
+    setupCandidateExplorer({ load: false });
+    setupCandidatePagination();
+    await setupCancerSelector();
+    state.cancerType = getApp('activeCancer') || 'breast';
+    const initialCancer = state.cancerType;
+    await Promise.allSettled([
+        loadCandidateExplorer(initialCancer),
+        loadCandidatePool(initialCancer),
+        loadGraph(initialCancer),
+    ]);
     loadThreshold();
     loadCosmic();
+  } catch (error) {
+    reportFrontendCrash('Workbench initialization failed', error);
+  }
 }
 
 document.addEventListener('DOMContentLoaded', initializeAuth);

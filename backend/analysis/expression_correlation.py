@@ -38,6 +38,7 @@ DEFAULT_EXPRESSION_PATH = _BACKEND / "data" / "processed" / "tcga_expression_sco
 DEFAULT_MUTATION_PATH = _BACKEND / "data" / "processed" / "tcga_mutation_scores.csv"
 DEFAULT_SURVIVAL_PATH = _BACKEND / "data" / "analysis_outputs" / "survival_analysis.csv"
 DEFAULT_OUTPUT_PATH = _BACKEND / "data" / "analysis_outputs" / "structural_expression_correlation.csv"
+DEFAULT_VALIDATION_TARGETS = _BACKEND.parent / "validation" / "depmap_validation_target_table.csv"
 
 
 def _read_expression_scores(path: Path) -> dict[str, dict[str, str]]:
@@ -59,24 +60,36 @@ def _read_expression_scores(path: Path) -> dict[str, dict[str, str]]:
                 continue
             try:
                 raw_expression = float(row["median_expression"])
-                zscore_expression = float(row["median_zscore"])
+                zscore_expression = float(row["median_zscore"]) if row["median_zscore"].strip() else None
                 float(row["pct_overexpressed"])
                 int(row["n_samples"])
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"Invalid expression score for {symbol}") from exc
-            if not math.isfinite(raw_expression) or not math.isfinite(zscore_expression):
+            if not math.isfinite(raw_expression) or (zscore_expression is not None and not math.isfinite(zscore_expression)):
                 raise ValueError(f"Non-finite expression score for {symbol}")
             scores[symbol] = row
     return scores
 
 
 def _structural_scores(graph: nx.Graph) -> dict[str, float]:
-    """Calculate approximate knockout efficiency impact without centrality overhead."""
+    """Use freshly computed DepMap graph impacts where available; solve remaining genes.
+
+    This avoids repeating the same unchanged impact formula and graph solve for
+    genes already evaluated in the current cleaned-graph validation run.
+    """
     perturbation.precompute_baseline(graph)
-    return {
-        str(gene): float(perturbation.knockout_impact_score(graph, str(gene)))
-        for gene in graph
-    }
+    scores: dict[str, float] = {}
+    if DEFAULT_VALIDATION_TARGETS.exists():
+        with DEFAULT_VALIDATION_TARGETS.open(newline="", encoding="utf-8-sig") as source:
+            for row in csv.DictReader(source):
+                gene = row.get("genx_gene", "").strip()
+                raw = row.get("genx_absolute_knockout_impact_unrounded", "")
+                if gene in graph and raw:
+                    scores[gene] = float(raw)
+    for gene in graph:
+        if str(gene) not in scores:
+            scores[str(gene)] = float(perturbation.knockout_impact_score(graph, str(gene)))
+    return scores
 
 
 def _read_optional_scores(path: Path, required: set[str]) -> dict[str, dict[str, str]]:
@@ -121,13 +134,17 @@ def analyze_structural_expression(
             "entrez_id": int(expression["entrez_id"]),
             "structural_score": round(structural_scores[gene], 6),
             "median_expression": float(expression["median_expression"]),
-            "median_zscore": float(expression["median_zscore"]),
+            "median_zscore": float(expression["median_zscore"]) if str(expression["median_zscore"]).strip() else "",
             "pct_overexpressed": float(expression["pct_overexpressed"]),
             "n_samples": int(expression["n_samples"]),
         })
 
     structural_values = [float(row["structural_score"]) for row in rows]
-    zscore_result = spearmanr(structural_values, [float(row["median_zscore"]) for row in rows])
+    zscore_rows = [row for row in rows if str(row["median_zscore"]).strip()]
+    zscore_result = spearmanr(
+        [float(row["structural_score"]) for row in zscore_rows],
+        [float(row["median_zscore"]) for row in zscore_rows],
+    )
     raw_result = spearmanr(structural_values, [float(row["median_expression"]) for row in rows])
     if not all(math.isfinite(value) for value in (
         zscore_result.statistic, zscore_result.pvalue, raw_result.statistic, raw_result.pvalue,
@@ -190,6 +207,7 @@ def analyze_structural_expression(
         "mutation_correlation": {"spearman_rho": mutation_rho, "spearman_pvalue": mutation_pvalue, "n_genes": len(mutation_genes)},
         "prognostic_correlation": {"spearman_rho": prognostic_rho, "spearman_pvalue": prognostic_pvalue, "n_genes": len(prognostic_genes)},
         "n_genes": len(rows),
+        "n_zscore_genes": len(zscore_rows),
         "methodology_note": METHODOLOGY_NOTE,
         "points": rows,
     }

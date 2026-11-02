@@ -20,13 +20,17 @@ The launcher starts the backend and opens <http://localhost:8000>. The interacti
 - `frontend/` contains the browser entry point, D3 application, and styles. FastAPI serves only this directory as the web UI.
 - `backend/` contains the FastAPI app and core graph modules, plus focused `analysis/`, `pipeline/`, `tests/`, and `data/` directories.
 - `validation/` contains DepMap validation; `validation/lincs/` contains the separate LINCS data-availability audit.
-- `research/` contains research papers; `docs/` contains project documentation and reports.
+- `research/` contains research papers; `docs/` contains project documentation and reports, including the [user guide](docs/USER_GUIDE.md), [multi-cancer extensibility audit](docs/MULTI_CANCER_EXTENSIBILITY.md), and [methodology specification](docs/GENX_V2_METHODOLOGY_SPEC.md) with external data citations.
 
 ## Accounts
 
-GenX has JWT-based sign-in and account creation. Accounts are associated with an institution name and an institution-issued email address; common personal email providers are rejected. Passwords are stored as salted PBKDF2 hashes, and the JWT is held in an HttpOnly session cookie. Local account data and the development signing key are stored in the ignored `backend/data/private/` directory. Set `GENX_AUTH_DATA_DIR` to use a different private directory.
+GenX uses private accounts with email verification, password reset links, Argon2id password hashes, and revocable server-side sessions. Accounts are identified by a unique lowercase email; institution is optional and self-reported. Users may sign in before verifying their email and see a reminder with a resend action. No teams, roles, organisations, or shared memberships are used.
 
-This prototype does not yet verify email ownership or institutional affiliation, send password resets, or provide multi-factor authentication. A production deployment needs email verification, HTTPS (`GENX_COOKIE_SECURE=true`), a managed `GENX_JWT_SECRET` of at least 32 bytes, rate limiting, account recovery, and an institution/domain verification policy.
+Auth data is stored in SQLite at `backend/data/private/accounts.sqlite3` by default. The auth module applies versioned SQLite schema migrations at startup and upgrades legacy prototype accounts. Browser-only shortlists are stored under a key scoped to the signed-in user ID. There are currently no persisted server-side analysis/run records to migrate or scope.
+
+Copy `.env.example` to `.env` and set `APP_URL`, `COOKIE_SECURE=true` for HTTPS, and the `SMTP_*` / `MAIL_FROM` values for email delivery. In local development without SMTP, email subjects and body text are logged with private links redacted; configure SMTP to receive functional verification and reset links. The local Uvicorn launcher disables access logs so token query strings are not recorded; deployment proxies should redact query strings for `/auth/reset` and `/auth/verify`. Do not put secrets in the repository. The session cookie uses a random opaque ID validated against SQLite, so signed JWT `SESSION_SECRET` configuration is not needed.
+
+Run the app as described above. To change a user's password from the backend directory, use `python manage_users.py set-password user@example.org`; the command prompts for the password and revokes existing sessions. To delete an account and its sessions/email tokens, run `python manage_users.py delete-user user@example.org` and confirm the prompt.
 
 ## What is implemented
 
@@ -45,16 +49,16 @@ This prototype does not yet verify email ownership or institutional affiliation,
 
 GenX's niche is the integrated, web-native exploratory interface for fixed-network RWR, structural knockout analysis, annotation context, and subnetwork inspection. Its outputs remain computational hypotheses for downstream experiments.
 
-The current graph contains 881 nodes and 9,681 edges from STRING v12 human data at a combined-score threshold of 900. Method details and interpretation limits are in [the v2 methodology specification](docs/GENX_V2_METHODOLOGY_SPEC.md).
+The single cleaned breast graph contains 860 nodes and 9,265 STRING v12 human edges at confidence ≥900. It is expression-supported without KNN imputation; see [the graph-cleaning methods note](docs/METHODS_GRAPH_CLEANING.md) and [methodology specification](docs/GENX_V2_METHODOLOGY_SPEC.md).
 
-For a deterministic raw-source edge rebuild, set `GRAPH_REBUILD_FROM_RAW=1` before startup. GenX maps STRING protein IDs through the v12 protein-info table, restricts both endpoints to the frozen 881-node `expanded_nodes_t900.csv` universe, keeps the maximum score for duplicate gene pairs, applies the 900 confidence threshold recorded in `seed_genes.json`, and reapplies expression weighting. The checked-in primary seed list is included as graph provenance; the historical 881-node universe remains explicitly frozen in the nodes artifact rather than being re-expanded from those 13 genes. The bundled source files rebuild to 881 nodes and 9,681 edges. Default startup uses the processed CSV graph to avoid parsing the full STRING links archive on every launch.
+For a deterministic raw-source edge rebuild, set `GRAPH_REBUILD_FROM_RAW=1` before startup. GenX maps STRING protein IDs through the v12 protein-info table, restricts endpoints to the cleaned `expanded_nodes_t900.csv` universe, keeps the maximum score for duplicate gene pairs, applies the confidence threshold in the breast configuration, and reapplies arithmetic TCGA expression weighting. The checked-in 13-gene seed list is unchanged. The bundled processed graph has 860 nodes and 9,265 edges.
 
 ## Current scope and limitations
 
 - The cancer selector retains future-scope options, but the current network and analysis outputs are breast-cancer-specific. Only the breast network is served by the API.
 - The dashboard does not provide a validated disease-association score; that value is shown as unavailable.
 - The DGIdb view shows interaction claims alongside a structural-impact ranking. It does not use the Open Targets Platform and does not predict drug response or efficacy.
-- Knockout and propagation analyses are network calculations, not experimental perturbations. In the current DepMap evaluation, the knockout structural-impact score did not show a detectable association with dependency (N=849, Spearman rho=0.0053). See [the validation summary](validation/results/depmap_validation_summary.md).
+- Knockout and propagation analyses are network calculations, not experimental perturbations. In the current DepMap evaluation, the tissue-weighted RWR flux association remains significant after BH correction (N=846 genes, q=3.53×10⁻⁵); the structural-impact metric remains nonsignificant (N=846, q=0.155). See [the validation summary](validation/results/depmap_validation_summary.md).
 - If the graph API is unavailable or an unsupported cancer is selected, the dashboard displays an error rather than substituting synthetic network data.
 
 ## Data and validation
@@ -63,7 +67,7 @@ Primary data artifacts and generated analysis outputs are under `backend/data/`.
 
 The reproducible DepMap evaluation script and frozen inputs/outputs are under `validation/`. Its current cohort includes 50 breast models with dependency rows out of 83 metadata-eligible models. See the validation summary for the design, missingness, and interpretation.
 
-The frozen cohort maps exact approved HGNC symbols (or exact unique aliases/previous symbols) through Entrez IDs to exact unique DepMap `SYMBOL (Entrez ID)` columns. Of 858 uniquely mapped genes, 849 meet the requirement for at least 10 finite values among the 50 represented breast cancer models. Exact model IDs and inclusion decisions are in `validation/depmap_validation_analysis_manifest.json` and `validation/frozen_depmap_validation_cohort.csv`; gene-level mapping decisions are in `validation/audit/depmap_genx_gene_mapping.csv`.
+The frozen cohort maps exact approved HGNC symbols (or exact unique aliases/previous symbols) through Entrez IDs to exact unique DepMap `SYMBOL (Entrez ID)` columns. Of the cleaned graph genes, 855 map uniquely and 846 meet the requirement for at least 10 finite values among the 50 represented breast cancer models. Exact model IDs and inclusion decisions are in `validation/depmap_validation_analysis_manifest.json` and `validation/frozen_depmap_validation_cohort.csv`; gene-level mapping decisions are in `validation/audit/depmap_genx_gene_mapping.csv`.
 
 Run the exploratory comparison between sampled-source unweighted efficiency loss, tissue-weighted RWR flux, and the frozen DepMap dependency outcome from the repository root:
 
@@ -71,16 +75,17 @@ Run the exploratory comparison between sampled-source unweighted efficiency loss
 python validate_depmap.py
 ```
 
-This uses the frozen target-level DepMap table and the current geometric TCGA-expression-weighted graph. It reports Spearman rho, two-sided p-values, deterministic 95% bootstrap intervals (1,000 resamples), and Benjamini-Hochberg q-values across tested predictor associations. An optional `--ccle-expression path.csv` compares a CCLE breast-expression profile with columns `gene_symbol` and TPM/expression. No CCLE profile is currently included, so that comparison only runs when supplied. Run `python sensitivity_analysis.py` for STRING threshold, RWR alpha, source sample-size, and expression-transform ranking stability; reported rank R² is not predictive model R².
+This uses the frozen target-level DepMap table and the current arithmetic TCGA-expression-weighted graph. It reports Spearman rho, two-sided p-values, deterministic 95% bootstrap intervals (1,000 resamples), and Benjamini-Hochberg q-values across tested predictor associations. An optional `--ccle-expression path.csv` compares a CCLE breast-expression profile with columns `gene_symbol` and TPM/expression. No CCLE profile is currently included, so that comparison only runs when supplied. Run `python sensitivity_analysis.py` for STRING threshold, RWR alpha, source sample-size, and expression-transform ranking stability; reported rank R² is not predictive model R².
 
 ### Current DepMap results
 
 | Predictor | N | Spearman ρ | p | 95% bootstrap CI | BH q |
 |---|---:|---:|---:|---:|---:|
-| Unweighted efficiency drop | 849 | +0.0146 | 0.6719 | [−0.0494, +0.0859] | 0.8767 |
-| Geometric tissue-weighted RWR L₁ flux | 849 | +0.1706 | 5.73 × 10⁻⁷ | [+0.1017, +0.2360] | 1.72 × 10⁻⁶ |
+| Unweighted topological efficiency drop | 846 | +0.0303 | 0.3789 | [−0.0371, +0.0991] | 0.3789 |
+| Arithmetic tissue-weighted RWR L₁ flux | 846 | +0.1500 | 1.18 × 10⁻⁵ | [+0.0825, +0.2165] | 3.53 × 10⁻⁵ |
+| Tissue-weighted structural efficiency drop | 846 | +0.0561 | 0.1032 | [−0.0056, +0.1201] | 0.1548 |
 
-The outcomes use negative median Chronos across 50 breast cancer cell lines represented in the matrix. These are retrospective cohort associations, not causal or patient-level predictions. The sensitivity report has 15/36 RWR configurations above rank R² = 0.85 against the reference; therefore the default geometric weighting, α = 0.85, and STRING c ≥ 900 setting is an operational reference regime, not a universally optimal setting. Use `python plot_depmap_correlation.py` to write the publication PNG and SVG under `validation/results/`. Full results, the tool positioning matrix, test status, and the 11-point methodological boundary are in [DOCUMENTATION.md](DOCUMENTATION.md).
+The outcomes use negative median Chronos across 50 breast cancer DepMap model IDs represented in the matrix. These are retrospective cohort associations, not causal or patient-level predictions. In the regenerated arithmetic-weighted sensitivity report, 3/36 RWR configurations exceed rank R² = 0.85 against the reference; the arithmetic weighting, α = 0.85, and STRING c ≥ 900 setting remains an operational reference regime, not a universally optimal setting. Use `python plot_depmap_correlation.py` to write the publication PNG and SVG under `validation/results/`. Full results, the tool positioning matrix, test status, and the 11-point methodological boundary are in [DOCUMENTATION.md](DOCUMENTATION.md).
 
 ### 11-point methodological boundary
 
@@ -92,7 +97,7 @@ The outcomes use negative median Chronos across 50 breast cancer cell lines repr
 6. Inhibition and overexpression apply score sign conventions on a fixed graph; they do not physically perturb expression.
 7. Virtual knockout removes a node and measures graph structure; efficiency and betweenness changes are not cell death or essentiality measurements.
 8. Combinatorial synergy is non-additivity of calculated network scores, not demonstrated synthetic lethality.
-9. DepMap metrics are retrospective cohort associations across 50 represented breast models and 849 eligible targets, not prospective, causal, or patient-level predictions.
+9. DepMap metrics are retrospective cohort associations across 50 represented breast DepMap model IDs and 846 eligible gene targets, not prospective, causal, or patient-level predictions.
 10. DGIdb, COSMIC, and other imported annotations are evidence records; they do not establish approval, target engagement, efficacy, or patient suitability.
 11. GenX prioritizes hypotheses for downstream wet-lab work such as dual-CRISPR or Perturb-seq. It is not a deterministic ODE kinetic simulator, clinical diagnostic predictor, or treatment recommendation system.
 

@@ -1,0 +1,26 @@
+{
+  "cancer": "breast",
+  "disease": "Breast Cancer",
+  "seed_genes": [
+    "BRCA1",
+    "BRCA2",
+    "TP53",
+    "ATM",
+    "CHEK2",
+    "PALB2",
+    "PTEN",
+    "STK11",
+    "CDH1",
+    "NBN",
+    "BARD1",
+    "BRIP1",
+    "RAD51C"
+  ],
+  "string_version": "12.0",
+  "min_confidence_score": 900,
+  "nodes_csv": "backend/data/processed/expanded_nodes_t900.csv",
+  "edges_csv": "backend/data/processed/expanded_graph_t900.csv",
+  "threshold_edges_csv": "backend/data/processed/expanded_graph_t700.csv",
+  "expression_csv": "backend/data/processed/tcga_expression_scores.csv",
+  "dgidb_csv": "backend/data/cancers/breast/dgidb_gene_annotations.csv"
+}

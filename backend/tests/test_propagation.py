@@ -179,6 +179,7 @@ def test_api_returns_distinct_propagation_and_knockout_schemas(monkeypatch):
     nx.set_edge_attributes(graph, 0.8, "weight")
     nx.set_edge_attributes(graph, 1.25, "path_weight")
     monkeypatch.setattr(graph_loader, "G", graph)
+    monkeypatch.setattr(graph_loader, "get_graph_at_threshold", lambda threshold, base_graph=None: graph)
     perturbation.precompute_baseline(graph)
     async def immediate_threadpool(func, *args, **kwargs):
         return func(*args, **kwargs)

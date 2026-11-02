@@ -1,0 +1,5 @@
+Gene Symbol,Tier,Tumour Types(Somatic),Tumour Types(Germline),Other
+H,2,Breast carcinoma,,ignored
+H,1,,BRCA,ignored
+X,1,,Lung,breast in unrelated field
+Y,2,,,ignored

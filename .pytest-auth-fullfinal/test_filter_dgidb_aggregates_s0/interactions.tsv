@@ -1,0 +1,6 @@
+# Data version: test
+gene_claim_name	gene_concept_id	gene_name	drug_claim_name	drug_concept_id	drug_name	drug_is_approved	drug_is_immunotherapy	drug_is_antineoplastic	interaction_source_db_name	interaction_source_db_version	interaction_types
+x	x	ERBB2	x	rxcui:1	Trastuzumab	true	false	true	OncoKB	v	antibody
+x	x	ERBB2	x	rxcui:1	Trastuzumab	true	false	true	TTD	v	antibody
+x	x	TP53	x	drugbank:2	Nutlin	false	false	true	DrugBank	v	inhibitor
+x	x	NOT_IN_GRAPH	x	drugbank:3	Unknown	false	false	false	Source	v	

@@ -21,51 +21,23 @@ DEFAULT_GRAPH_CSV_PATH = _DATA_DIR / "processed" / "expanded_graph_t900.csv"
 DEFAULT_NODES_CSV_PATH = _DATA_DIR / "processed" / "expanded_nodes_t900.csv"
 DEFAULT_EXPRESSION_CSV_PATH = _DATA_DIR / "processed" / "tcga_expression_scores.csv"
 DEFAULT_SEED_CONFIG_PATH = _DATA_DIR / "seed_genes.json"
-DEFAULT_WEIGHTING_MODE = os.environ.get("TISSUE_WEIGHTING_MODE", "geometric").strip().lower()
-EXPRESSION_COVERAGE_MODE = os.environ.get("GENX_EXPRESSION_COVERAGE", "imputed").strip().lower()
-KNN_EXPRESSION_K = max(1, int(os.environ.get("GENX_EXPRESSION_K", "5")))
-_THRESHOLD_GRAPH_CACHE: dict[tuple[str, int, str], nx.Graph] = {}
-_COVERAGE_GRAPH_CACHE: dict[tuple[str, str], nx.Graph] = {}
+DEFAULT_WEIGHTING_MODE = os.environ.get("TISSUE_WEIGHTING_MODE", "arithmetic").strip().lower()
+_THRESHOLD_GRAPH_CACHE: dict[tuple[str, int, int, str], nx.Graph] = {}
+_GRAPH_CACHE: dict[tuple[object, ...], nx.Graph] = {}
 
 
-def _contextualize_expression(graph: nx.Graph, observed: dict[str, float], weighting_mode: str,
-                              k: int = KNN_EXPRESSION_K) -> None:
-    """Attach observed/KNN-imputed expression and recalculate edge conductances.
-
-    Missing genes are imputed from their k nearest observed-expression nodes by
-    inverse path-cost weighted mean. STRING topology and inverse tissue costs
-    define neighborhood distance; unreachable genes use the observed median.
-    """
-    if k < 1:
-        raise ValueError("KNN expression k must be positive")
-    if not observed:
-        raise ValueError("Cannot impute expression without observed gene values")
-    missing = [node for node in graph if node not in observed]
-    fallback = float(sorted(observed.values())[len(observed) // 2])
-    expression = dict(observed)
-    for node in missing:
-        distances = nx.single_source_dijkstra_path_length(
-            graph, node, weight=lambda _a, _b, attrs: 1.0 / max(float(attrs.get("string_weight", attrs.get("weight", 1.0))), 1e-12)
-        )
-        candidates = sorted(
-            ((distance, neighbor) for neighbor, distance in distances.items()
-             if neighbor in observed and neighbor != node),
-            key=lambda item: (item[0], str(item[1])),
-        )[:k]
-        if candidates:
-            weights = [1.0 / max(distance, 1e-12) for distance, _ in candidates]
-            expression[node] = sum(observed[gene] * weight for weight, (_, gene) in zip(weights, candidates)) / sum(weights)
-        else:
-            expression[node] = fallback
-
+def _contextualize_expression(graph: nx.Graph, observed: dict[str, float], weighting_mode: str) -> None:
+    """Attach observed expression to every retained node and recalculate weights."""
+    missing = sorted(set(graph.nodes) - set(observed))
+    if missing:
+        raise ValueError(f"Expression values missing for retained graph nodes: {', '.join(missing[:10])}")
     for node in graph:
-        source = "observed" if node in observed else "imputed_knn"
         graph.nodes[node].update(
-            expression=expression[node], expression_source=source,
+            expression=observed[node], has_observed_expression=True,
             id=node, label=node, degree=graph.degree(node), disease_score=None,
         )
     for a, b, attrs in graph.edges(data=True):
-        expr_a, expr_b = expression[a], expression[b]
+        expr_a, expr_b = observed[a], observed[b]
         expression_factor = (
             (expr_a + expr_b) / 2.0 if weighting_mode == "arithmetic"
             else math.sqrt(expr_a * expr_b) if weighting_mode == "geometric"
@@ -75,29 +47,6 @@ def _contextualize_expression(graph: nx.Graph, observed: dict[str, float], weigh
         attrs.update(expression_a=expr_a, expression_b=expr_b,
                      expression_mean=expression_factor, tissue_weight=weight,
                      weight=weight, path_weight=1.0 / weight)
-
-
-def select_expression_subgraph(graph: nx.Graph, mode: str | None = None) -> nx.Graph:
-    """Select complete KNN-imputed or observed-expression-only graph nodes."""
-    selected_mode = (mode or EXPRESSION_COVERAGE_MODE).strip().lower()
-    if selected_mode not in {"observed", "imputed"}:
-        raise ValueError("expression coverage mode must be 'observed' or 'imputed'")
-    if selected_mode == "observed":
-        nodes = [node for node, attrs in graph.nodes(data=True)
-                 if attrs.get("expression_source", "observed") == "observed"]
-        result = graph.subgraph(nodes).copy()
-    else:
-        result = graph.copy()
-    result.graph.update(graph.graph)
-    result.graph["expression_coverage_mode"] = selected_mode
-    result.graph["expression_node_count"] = result.number_of_nodes()
-    result.graph["expression_observed_count"] = sum(
-        attrs.get("expression_source") == "observed" for _, attrs in result.nodes(data=True)
-    )
-    result.graph["expression_imputed_count"] = sum(
-        attrs.get("expression_source") == "imputed_knn" for _, attrs in result.nodes(data=True)
-    )
-    return result
 
 
 def load_cancer_config(cancer: str = "breast") -> dict[str, object]:
@@ -135,13 +84,18 @@ def _read_expression(path: str | Path, normalization: str = "minmax") -> dict[st
                 value = float(row[value_column])
             except (TypeError, ValueError):
                 continue
-            if gene and value >= 0:
+            # Continuous cBioPortal RNA-seq profiles can include small negative
+            # normalized values. Min-max and rank normalization are valid for
+            # signed finite inputs; do not silently drop those genes.
+            if gene and math.isfinite(value):
                 values[gene] = value
     if not values:
         return {}
     if normalization not in {"minmax", "log2_tpm", "rank"}:
         raise ValueError("normalization must be 'minmax', 'log2_tpm', or 'rank'")
     if normalization == "log2_tpm":
+        if any(value < 0 for value in values.values()):
+            raise ValueError("log2_tpm normalization requires non-negative TPM values")
         values = {gene: math.log2(1.0 + value) for gene, value in values.items()}
     elif normalization == "rank":
         ordered = sorted(values, key=lambda gene: (values[gene], gene))
@@ -166,8 +120,8 @@ def build_tissue_weighted_graph(
     nodes_csv: str | Path,
     edges_csv: str | Path,
     expression_csv: str | Path,
-    weighting_mode: str = "geometric",
     min_confidence: int = 900,
+    weighting_mode: str = "arithmetic",
     expression_normalization: str = "minmax",
 ) -> nx.Graph:
     """Build a tissue-contextualized STRING graph.
@@ -199,7 +153,12 @@ def build_tissue_weighted_graph(
             a, b = (row.get("gene1") or "").strip(), (row.get("gene2") or "").strip()
             if not a or not b or a not in node_universe or b not in node_universe:
                 continue
-            confidence = float(row["confidence_score"])
+            try:
+                confidence = float(row["confidence_score"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid STRING confidence score: {row.get('confidence_score')!r}") from exc
+            if not math.isfinite(confidence) or not 0 <= confidence <= 1000:
+                raise ValueError(f"STRING confidence must be finite and in [0, 1000], got {confidence!r}")
             if confidence < min_confidence:
                 continue
             baseline = confidence / 1000.0
@@ -213,8 +172,10 @@ def build_tissue_weighted_graph(
     graph.graph["min_confidence"] = min_confidence
     graph.graph["weighting_mode"] = weighting_mode
     graph.graph["expression_normalization"] = expression_normalization
-    graph.graph["expression_observed_count"] = sum(data["expression_source"] == "observed" for _, data in graph.nodes(data=True))
-    graph.graph["expression_imputed_count"] = sum(data["expression_source"] == "imputed_knn" for _, data in graph.nodes(data=True))
+    graph.graph["expression_provenance"] = {
+        "node_count": graph.number_of_nodes(), "data_source": "TCGA BRCA PanCancer Atlas RNA-seq",
+        "edge_count": graph.number_of_edges(),
+    }
     return graph
 
 
@@ -223,7 +184,7 @@ def build_tissue_weighted_graph_from_string(
     links_gz: str | Path,
     protein_info_gz: str | Path,
     expression_csv: str | Path,
-    weighting_mode: str = "geometric",
+    weighting_mode: str = "arithmetic",
     min_confidence: int = 900,
     expression_normalization: str = "minmax",
 ) -> nx.Graph:
@@ -289,13 +250,12 @@ def build_tissue_weighted_graph_from_string(
         "min_confidence": min_confidence, "string_version": "12.0",
         "data_source": "raw_STRING_v12_links", "seed_genes": seed_config["seed_genes"],
         "node_universe_source": str(nodes_csv),
-        "expression_observed_count": sum(data["expression_source"] == "observed" for _, data in graph.nodes(data=True)),
-        "expression_imputed_count": sum(data["expression_source"] == "imputed_knn" for _, data in graph.nodes(data=True)),
+        "expression_provenance": {"node_count": graph.number_of_nodes(), "data_source": "TCGA BRCA PanCancer Atlas RNA-seq", "removed_gene_count": 21, "edge_count": graph.number_of_edges()},
     })
     return graph
 
 
-def _load_graph_for_mode(coverage_mode: str, cancer: str = "breast") -> nx.Graph:
+def _load_graph(cancer: str = "breast") -> nx.Graph:
     seed_config = load_cancer_config(cancer)
     repo_root = Path(__file__).resolve().parents[1]
     def configured_path(env_name: str, key: str, fallback: Path) -> Path:
@@ -304,8 +264,6 @@ def _load_graph_for_mode(coverage_mode: str, cancer: str = "breast") -> nx.Graph
     edges_path = configured_path("GRAPH_CSV_PATH", "edges_csv", DEFAULT_GRAPH_CSV_PATH)
     nodes_path = configured_path("GRAPH_NODES_CSV_PATH", "nodes_csv", DEFAULT_NODES_CSV_PATH)
     expression_path = configured_path("GRAPH_EXPRESSION_CSV_PATH", "expression_csv", DEFAULT_EXPRESSION_CSV_PATH)
-    if coverage_mode not in {"observed", "imputed"}:
-        raise ValueError("GENX_EXPRESSION_COVERAGE must be 'observed' or 'imputed'")
     raw_dir = _DATA_DIR / "raw" / "string"
     raw_links = configured_path("STRING_LINKS_PATH", "string_links_gz", raw_dir / "9606.protein.links.v12.0.txt.gz")
     raw_info = configured_path("STRING_INFO_PATH", "string_protein_info_gz", raw_dir / "9606.protein.info.v12.0.txt.gz")
@@ -318,66 +276,59 @@ def _load_graph_for_mode(coverage_mode: str, cancer: str = "breast") -> nx.Graph
             weighting_mode=DEFAULT_WEIGHTING_MODE,
             min_confidence=int(seed_config.get("min_confidence_score", 900)),
         )
-        result = select_expression_subgraph(rebuilt, coverage_mode)
-        result.graph["cancer"] = cancer
-        return result
+        rebuilt.graph["cancer"] = cancer
+        return rebuilt
     if expression_path.exists():
         logger.info("Loading tissue-weighted graph from %s", edges_path)
         loaded = build_tissue_weighted_graph(
             nodes_path, edges_path, expression_path, weighting_mode=DEFAULT_WEIGHTING_MODE,
             min_confidence=int(seed_config.get("min_confidence_score", 900)),
         )
-        result = select_expression_subgraph(loaded, coverage_mode)
+        result = loaded
         result.graph["cancer"] = cancer
         seeds = set(seed_config["seed_genes"])
         for node in result:
             result.nodes[node]["is_seed"] = node in seeds
         return result
-    logger.warning("Expression profile not found at %s; loading STRING-only weights", expression_path)
-    graph = nx.Graph()
-    with edges_path.open(newline="", encoding="utf-8") as source:
-        for row in csv.DictReader(source):
-            a, b = row["gene1"].strip(), row["gene2"].strip()
-            confidence = float(row["confidence_score"])
-            if a and b and confidence >= int(seed_config.get("min_confidence_score", 900)):
-                weight = confidence / 1000.0
-                graph.add_edge(a, b, weight=weight, string_weight=weight, tissue_weight=weight, path_weight=1.0 / weight)
-    if nodes_path.exists():
-        with nodes_path.open(newline="", encoding="utf-8") as source:
-            graph.add_nodes_from(row["gene_symbol"].strip() for row in csv.DictReader(source) if row.get("gene_symbol", "").strip())
-    primary_seeds = set(seed_config["seed_genes"])
-    for node in graph:
-        graph.nodes[node].update(id=node, label=node, degree=graph.degree(node),
-                                 disease_score=None, is_seed=node in primary_seeds)
-    graph.graph["path_cost_model"] = "inverse_string_weight"
-    graph.graph["min_confidence"] = int(seed_config.get("min_confidence_score", 900))
-    for node in graph:
-        graph.nodes[node].update(expression_source="unavailable", expression=None,
-                                 id=node, label=node, degree=graph.degree(node),
-                                 disease_score=None, is_seed=node in primary_seeds)
-    graph.graph["expression_coverage_mode"] = coverage_mode
-    graph.graph["cancer"] = cancer
-    return graph
+    raise FileNotFoundError(
+        f"Required TCGA expression profile not found at {expression_path}; "
+        "the cleaned graph cannot be loaded without tissue-weighted expression data"
+    )
 
 
-def load_graph(coverage_mode: str | None = None, cancer: str = "breast") -> nx.Graph:
-    """Load/cache the graph for one expression coverage mode.
-
-    The environment setting remains the default, while callers may request
-    either coverage explicitly. Each selected graph is cached independently.
-    """
-    mode = (coverage_mode or os.environ.get("GENX_EXPRESSION_COVERAGE", EXPRESSION_COVERAGE_MODE)).strip().lower()
-    if mode not in {"observed", "imputed"}:
-        raise ValueError("expression coverage mode must be 'observed' or 'imputed'")
-    key = (cancer.lower(), mode)
-    if key not in _COVERAGE_GRAPH_CACHE:
-        _COVERAGE_GRAPH_CACHE[key] = _load_graph_for_mode(mode, cancer.lower())
-    return _COVERAGE_GRAPH_CACHE[key]
-
-
-def get_graph_for_coverage(coverage_mode: str | None = None, cancer: str = "breast") -> nx.Graph:
-    """Return the cached graph selected by request mode or environment default."""
-    return load_graph(coverage_mode, cancer)
+def load_graph(cancer: str = "breast") -> nx.Graph:
+    """Load/cache a graph by cancer, source file state, and weighting settings."""
+    normalized_cancer = cancer.lower()
+    config = load_cancer_config(normalized_cancer)
+    root = Path(__file__).resolve().parents[1]
+    candidates = {
+        "GRAPH_CSV_PATH": os.environ.get("GRAPH_CSV_PATH", config.get("edges_csv", DEFAULT_GRAPH_CSV_PATH)),
+        "GRAPH_NODES_CSV_PATH": os.environ.get("GRAPH_NODES_CSV_PATH", config.get("nodes_csv", DEFAULT_NODES_CSV_PATH)),
+        "GRAPH_EXPRESSION_CSV_PATH": os.environ.get("GRAPH_EXPRESSION_CSV_PATH", config.get("expression_csv", DEFAULT_EXPRESSION_CSV_PATH)),
+        "STRING_LINKS_PATH": os.environ.get("STRING_LINKS_PATH", config.get("string_links_gz", _DATA_DIR / "raw" / "string" / "9606.protein.links.v12.0.txt.gz")),
+        "STRING_INFO_PATH": os.environ.get("STRING_INFO_PATH", config.get("string_protein_info_gz", _DATA_DIR / "raw" / "string" / "9606.protein.info.v12.0.txt.gz")),
+    }
+    source_state: list[tuple[str, int | None, int | None]] = []
+    for raw_path in candidates.values():
+        path = Path(raw_path)
+        if not path.is_absolute():
+            path = root / path
+        try:
+            stat = path.stat()
+            source_state.append((str(path.resolve()), stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            source_state.append((str(path.resolve()), None, None))
+    config_path = _CANCER_CONFIG_DIR / f"{normalized_cancer}.json"
+    try:
+        config_stat = config_path.stat()
+        config_state = (config_stat.st_mtime_ns, config_stat.st_size)
+    except OSError:
+        config_state = (None, None)
+    key = (normalized_cancer, tuple(source_state), config_state, DEFAULT_WEIGHTING_MODE,
+           os.environ.get("GRAPH_REBUILD_FROM_RAW", "0"))
+    if key not in _GRAPH_CACHE:
+        _GRAPH_CACHE[key] = _load_graph(normalized_cancer)
+    return _GRAPH_CACHE[key]
 
 
 def get_graph_at_threshold(min_confidence: int, base_graph: nx.Graph | None = None) -> nx.Graph:
@@ -391,9 +342,8 @@ def get_graph_at_threshold(min_confidence: int, base_graph: nx.Graph | None = No
     base = base_graph if base_graph is not None else G
     if min_confidence == int(base.graph.get("min_confidence", -1)):
         return base
-    mode = str(base.graph.get("expression_coverage_mode", EXPRESSION_COVERAGE_MODE))
     cancer = str(base.graph.get("cancer", "breast"))
-    key = (cancer, min_confidence, mode)
+    key = (cancer, min_confidence, id(base), DEFAULT_WEIGHTING_MODE)
     if key not in _THRESHOLD_GRAPH_CACHE:
         threshold_edges = _DATA_DIR / "processed" / "expanded_graph_t700.csv"
         if not threshold_edges.exists():
@@ -407,9 +357,8 @@ def get_graph_at_threshold(min_confidence: int, base_graph: nx.Graph | None = No
             cfg_path("nodes_csv", DEFAULT_NODES_CSV_PATH), cfg_path("threshold_edges_csv", threshold_edges), cfg_path("expression_csv", DEFAULT_EXPRESSION_CSV_PATH),
             weighting_mode=DEFAULT_WEIGHTING_MODE, min_confidence=min_confidence,
         )
-        selected = select_expression_subgraph(graph, mode)
-        selected.graph["cancer"] = cancer
-        _THRESHOLD_GRAPH_CACHE[key] = selected
+        graph.graph["cancer"] = cancer
+        _THRESHOLD_GRAPH_CACHE[key] = graph
     return _THRESHOLD_GRAPH_CACHE[key]
 
 

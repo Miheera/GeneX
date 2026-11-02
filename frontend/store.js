@@ -1,13 +1,18 @@
 /* Shared mutable application state exposed during the first extraction pass.
    Modules import this file before using the legacy cross-module identifiers. */
 export function loadSavedNodePositions() {
-    try { return JSON.parse(localStorage.getItem('genx-node-layout-v2') || '{}'); }
+    try { return JSON.parse(localStorage.getItem(state.NODE_LAYOUT_STORAGE_KEY) || '{}'); }
     catch { return {}; }
 }
 
 export function persistNodePositions() {
     try { localStorage.setItem(state.NODE_LAYOUT_STORAGE_KEY, JSON.stringify(state.savedNodePositions)); }
     catch { /* Keep the current session usable if browser storage is unavailable. */ }
+}
+
+export function setNodePositionUserScope(userId) {
+    state.NODE_LAYOUT_STORAGE_KEY = userId ? `genx-node-layout-v3:${String(userId)}` : 'genx-node-layout-v3';
+    state.savedNodePositions = loadSavedNodePositions();
 }
 
 export const state = {
@@ -28,7 +33,7 @@ export const state = {
     nodeSel: null,
     linkSel: null,
     linkWidthScale: null,
-    NODE_LAYOUT_STORAGE_KEY: 'genx-node-layout-v2',
+    NODE_LAYOUT_STORAGE_KEY: 'genx-node-layout-v3',
     activeCanvasSvgId: null,
     layoutContext: null,
     savedNodePositions: null,
@@ -58,7 +63,10 @@ export const state = {
     dgidbRequest: null,
     candidateRowsByGene: new Map(),
     candidateTableRows: [],
-    candidateCoverage: 'imputed',
+    candidatePoolCount: null,
+    lastPerturbationData: null,
+    lastSynergyData: null,
+    lastPathwayEnrichment: null,
     dashboardInitialized: false,
     activeView: 'explorer',
     tooltip: document.getElementById('node-tooltip')

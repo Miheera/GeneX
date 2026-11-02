@@ -74,7 +74,6 @@ def approximate_betweenness(graph: nx.Graph) -> Dict[str, float]:
 
 def precompute_baseline(G: nx.Graph) -> None:
     global _baseline_efficiency, _baseline_bc, _baseline_sources
-    coverage = str(G.graph.get("expression_coverage_mode", "unspecified"))
     signature_rows = [(str(node),) for node in G.nodes]
     signature_rows.extend(
         (min(str(a), str(b)), max(str(a), str(b)),
@@ -82,7 +81,7 @@ def precompute_baseline(G: nx.Graph) -> None:
          float(attrs.get("tissue_weight", attrs.get("weight", 1.0))))
         for a, b, attrs in G.edges(data=True)
     )
-    cache_key = hashlib.sha256(repr((coverage, sorted(signature_rows))).encode("utf-8")).hexdigest()
+    cache_key = hashlib.sha256(repr(sorted(signature_rows)).encode("utf-8")).hexdigest()
     cached = _baseline_cache.get(cache_key)
     if cached:
         _baseline_efficiency, _baseline_bc, _baseline_sources = cached

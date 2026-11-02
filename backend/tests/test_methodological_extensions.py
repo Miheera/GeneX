@@ -18,19 +18,14 @@ def _csv(path, header, rows):
         writer.writerows(rows)
 
 
-def test_missing_expression_is_knn_imputed_and_observed_mode_filters_nodes(tmp_path):
+def test_missing_expression_is_rejected_for_single_complete_graph(tmp_path):
     nodes, edges, expression = tmp_path / "nodes.csv", tmp_path / "edges.csv", tmp_path / "expr.csv"
     _csv(nodes, ["gene_symbol"], [["A"], ["B"], ["M"]])
     _csv(edges, ["gene1", "gene2", "confidence_score"],
          [["A", "B", 900], ["A", "M", 900], ["B", "M", 900]])
     _csv(expression, ["gene_symbol", "TPM"], [["A", 0], ["B", 10]])
-    complete = graph_loader.build_tissue_weighted_graph(nodes, edges, expression)
-    assert complete.nodes["A"]["expression_source"] == "observed"
-    assert complete.nodes["M"]["expression_source"] == "imputed_knn"
-    assert complete.nodes["M"]["expression"] == pytest.approx(0.505)
-    observed = graph_loader.select_expression_subgraph(complete, "observed")
-    assert set(observed) == {"A", "B"}
-    assert observed.graph["expression_imputed_count"] == 0
+    with pytest.raises(ValueError, match="Expression values missing"):
+        graph_loader.build_tissue_weighted_graph(nodes, edges, expression)
 
 
 def test_propagation_returns_ensemble_stability_indices():

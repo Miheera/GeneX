@@ -1,0 +1,4 @@
+gene_symbol,n_interactions,drug_names,has_approved_drug,n_sources,sources
+EMPTY,0,,False,0,
+HER2,1,Trastuzumab,True,2,OncoKB|TTD
+TP53,1,Nutlin,False,1,DrugBank

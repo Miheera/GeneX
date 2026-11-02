@@ -1,0 +1,28 @@
+{
+  "cancer": "ovary",
+  "disease": "Ovarian Cancer",
+  "seed_genes": [
+    "AKT1",
+    "ARID1A",
+    "ATM",
+    "BRCA1",
+    "BRCA2",
+    "CCNE1",
+    "CDK12",
+    "KRAS",
+    "NF1",
+    "PIK3CA",
+    "PTEN",
+    "RAD51C",
+    "RAD51D",
+    "RB1",
+    "TP53"
+  ],
+  "string_version": "12.0",
+  "min_confidence_score": 900,
+  "nodes_csv": "backend/data/cancers/ovary/expanded_nodes_t900.csv",
+  "edges_csv": "backend/data/cancers/ovary/expanded_graph_t900.csv",
+  "threshold_edges_csv": "backend/data/cancers/ovary/expanded_graph_t900.csv",
+  "expression_csv": "backend/data/cancers/ovary/tcga_expression_scores.csv",
+  "dgidb_csv": "backend/data/cancers/ovary/dgidb_gene_annotations.csv"
+}

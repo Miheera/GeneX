@@ -10,6 +10,8 @@ from statistics import mean, pstdev
 
 from scipy.stats import rankdata
 
+FORMAT_VERSION = 5
+
 FIELDS = [
     "gene_symbol", "impact_score", "delta_bc_rank", "delta_bc_total_abs",
     "rwr_total_abs_delta", "rwr_total_abs_delta_with_self", "rwr_self_abs_delta",
@@ -19,13 +21,13 @@ FIELDS = [
     "rank_pct_mean", "rank_pct_std", "tsi_target", "tsi_band",
     "rwr_total_abs_delta_degree_resid_pct", "impact_score_degree_resid_pct",
     "rank_pct_mean_degree_resid_pct",
-    "median_tpm", "expression_source", "n_interactions", "drug_names",
+    "median_tpm", "has_observed_expression", "n_interactions", "drug_names",
     "has_approved_drug", "top50_signed_response_genes", "degree",
     "sample_stratum", "is_seed", "is_top_degree",
 ]
 
 
-def derive_candidate_table(checkpoint_path: Path, output_path: Path, *, coverage: str,
+def derive_candidate_table(checkpoint_path: Path, output_path: Path, *,
                            expected_genes: list[str] | None = None,
                            sample_n: int | None = None, cancer: str = "breast") -> list[dict[str, object]]:
     records = {}
@@ -35,8 +37,7 @@ def derive_candidate_table(checkpoint_path: Path, output_path: Path, *, coverage
                 record = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if (record.get("format_version") == 4 and record.get("coverage") == coverage
-                    and record.get("cancer", "breast") == cancer
+            if (record.get("format_version") == FORMAT_VERSION and record.get("cancer", "breast") == cancer
                     and record.get("sample_n") == sample_n and len(record.get("per_cell", [])) == 9):
                 records[record["gene_symbol"]] = record
     genes = sorted(expected_genes if expected_genes is not None else records)
@@ -83,10 +84,8 @@ def derive_candidate_table(checkpoint_path: Path, output_path: Path, *, coverage
             "rwr_participation_ratio_std": pstdev(float(cell["participation_ratio"]) for cell in cells),
             "rank_pct_mean": mean(pct), "rank_pct_std": pstdev(pct),
             "tsi_target": tsi, "tsi_band": band,
-            # KNN expression estimates are not observed TPM measurements.
-            "median_tpm": (None if record.get("expression_source") == "imputed_knn"
-                           else record.get("median_tpm")),
-            "expression_source": record.get("expression_source", "unavailable"),
+            "median_tpm": record.get("median_tpm"),
+            "has_observed_expression": bool(record.get("has_observed_expression", True)),
             "n_interactions": int(record.get("n_interactions", 0)),
             "drug_names": list(record.get("drug_names", [])),
             "has_approved_drug": bool(record.get("has_approved_drug", False)),
@@ -143,11 +142,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--coverage", choices=("observed", "imputed"), required=True)
     parser.add_argument("--cancer", default="breast")
     parser.add_argument("--sample", type=int)
     args = parser.parse_args()
-    rows = derive_candidate_table(args.checkpoint, args.output, coverage=args.coverage,
+    rows = derive_candidate_table(args.checkpoint, args.output,
                                   sample_n=args.sample, cancer=args.cancer)
     print(f"Derived {len(rows)} rows into {args.output}")
 

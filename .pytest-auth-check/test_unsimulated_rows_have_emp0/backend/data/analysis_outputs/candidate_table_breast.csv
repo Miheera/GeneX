@@ -1,0 +1,2 @@
+gene_symbol,simulated,cancer,degree,network_centrality,cheap_score,impact_score,delta_bc_rank,delta_bc_total_abs,rwr_total_abs_delta,rwr_total_abs_delta_with_self,rwr_self_abs_delta,rwr_n_shifted,rwr_n_shifted_1e4_max,rwr_n_shifted_5pct_max,rwr_n_shifted_10pct_max,rwr_participation_ratio_mean,rwr_participation_ratio_std,rank_pct_mean,rank_pct_std,tsi_target,tsi_band,median_tpm,n_interactions,drug_names,has_approved_drug,top50_signed_response_genes,sample_stratum,is_seed,is_top_degree
+G0,false,breast,7,0.125,0.75,,,,,,,,,,,,,,,,,12.75,2,Drug A|Drug B,true,[],seed,true,false

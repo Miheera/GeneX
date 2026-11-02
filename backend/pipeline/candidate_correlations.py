@@ -34,12 +34,15 @@ def _correlation(rows, metric: str, associate: str) -> tuple[int, float | None, 
 
 def print_correlations(path: Path) -> None:
     rows = read_rows(path)
-    seed_rows = [r for r in rows if r.get("is_seed", "").casefold() in {"true", "1"}]
-    degree_rows = [r for r in rows if r.get("is_top_degree", "").casefold() in {"true", "1"}]
-    random_rows = [r for r in rows if r.get("sample_stratum") == "random_fill"]
-    imputed_rows = [r for r in rows if r.get("expression_source") == "imputed_knn"]
-    groups = [("all_rows", rows), ("seeds", seed_rows), ("top_degree", degree_rows),
-              ("random_fill_only", random_rows), ("imputed_knn", imputed_rows)]
+    seed_rows = [r for r in rows if (r.get("is_seed") or "").strip().casefold() in {"true", "1", "yes"}
+                 or (r.get("sample_stratum") or "").strip().casefold() == "seed"]
+    degree_rows = [r for r in rows if (r.get("is_top_degree") or "").strip().casefold() in {"true", "1", "yes"}
+                   or (r.get("sample_stratum") or "").strip().casefold() == "top_degree"]
+    random_rows = [r for r in rows if (r.get("sample_stratum") or "").strip().casefold() == "random_fill"]
+    groups = [("all_rows", rows)]
+    groups.extend((name, subset) for name, subset in (
+        ("seeds", seed_rows), ("top_degree", degree_rows), ("random_fill_only", random_rows)
+    ) if subset)
     print(f"Spearman correlations for {path} (n={len(rows)}; overlapping strata where flagged)")
     print("stratum\tmetric\tassociate\tn\trho\tp_value")
     for name, subset in groups:

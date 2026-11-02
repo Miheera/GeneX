@@ -1,0 +1,4 @@
+predictor,N,spearman_rho,two_sided_p_value,bootstrap_ci_lower,bootstrap_ci_upper,bootstrap_valid_replicates,bootstrap_replicates_requested,fdr_q_value,fdr_significant_q_lt_0_05,fdr_method,fdr_family_size
+unweighted_topological_efficiency_drop,846,0.030287288773460954,0.3789471750693295,-0.0371310206543572,0.0991064709770028,1000,1000,0.37894717506932957,False,Benjamini-Hochberg,3
+tissue_weighted_rwr_l1_flux,846,0.1500217879625706,1.1764037983334566e-05,0.08249334934499443,0.21650406143899745,1000,1000,3.5292113950003696e-05,True,Benjamini-Hochberg,3
+frozen_inverse_STRING_efficiency_drop,846,0.05606765512556492,0.10317356562551709,-0.005647608944018615,0.12008819154311973,1000,1000,0.15476034843827563,False,Benjamini-Hochberg,3

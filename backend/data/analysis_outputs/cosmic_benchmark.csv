@@ -1,0 +1,10 @@
+rank_by,top_n,precision,recall,f1,n_positives_in_graph,n_positives_total,n_positives_excluded_from_graph,methodology_note
+betweenness,10,0.300000,0.093750,0.142857,32,53,21,Unknown: graph-universe construction provenance does not establish whether COSMIC genes were included. Interpret this benchmark cautiously.
+betweenness,20,0.200000,0.125000,0.153846,32,53,21,Unknown: graph-universe construction provenance does not establish whether COSMIC genes were included. Interpret this benchmark cautiously.
+betweenness,50,0.160000,0.250000,0.195122,32,53,21,Unknown: graph-universe construction provenance does not establish whether COSMIC genes were included. Interpret this benchmark cautiously.
+degree,10,0.300000,0.093750,0.142857,32,53,21,Unknown: graph-universe construction provenance does not establish whether COSMIC genes were included. Interpret this benchmark cautiously.
+degree,20,0.350000,0.218750,0.269231,32,53,21,Unknown: graph-universe construction provenance does not establish whether COSMIC genes were included. Interpret this benchmark cautiously.
+degree,50,0.220000,0.343750,0.268293,32,53,21,Unknown: graph-universe construction provenance does not establish whether COSMIC genes were included. Interpret this benchmark cautiously.
+impact_score,10,0.300000,0.093750,0.142857,32,53,21,Unknown: graph-universe construction provenance does not establish whether COSMIC genes were included. Interpret this benchmark cautiously.
+impact_score,20,0.150000,0.093750,0.115385,32,53,21,Unknown: graph-universe construction provenance does not establish whether COSMIC genes were included. Interpret this benchmark cautiously.
+impact_score,50,0.100000,0.156250,0.121951,32,53,21,Unknown: graph-universe construction provenance does not establish whether COSMIC genes were included. Interpret this benchmark cautiously.

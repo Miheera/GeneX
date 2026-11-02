@@ -91,3 +91,6 @@ backend/data/analysis_outputs/*sample*.csv
 backend/.auth-dev/
 backend/.pytest-*/
 .pytest-backend-*/
+
+# Retired checkpoint and pre-cleaning validation artifacts
+**/archive_881node/

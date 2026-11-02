@@ -1,0 +1,5 @@
+comparison_type,threshold_pair,jaccard_overlap
+consecutive,600_vs_700,0.75
+consecutive,700_vs_800,0.6666666666666666
+vs_shipping,600_vs_700,0.75
+vs_shipping,800_vs_700,0.6666666666666666

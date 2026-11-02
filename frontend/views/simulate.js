@@ -1,5 +1,6 @@
 import { state } from '../store.js';
-import { API_BASE, apiFetch, fmt, fmtPct, setElem, showElem, hideElem, showTooltip, hideTooltip, showError, hideError } from '../api.js';
+import { getUserScopedValue, setUserScopedValue } from '../state.js';
+import { API_BASE, apiFetch, fmt, fmtPct, setElem, showElem, hideElem, showTooltip, hideTooltip, showError, hideError, getPathwayEnrichment } from '../api.js';
 import { COLORS, rwrColorScale, edgePassesThreshold, getSeedSubnetwork, renderGraph, renderSeedView, refreshCanvasStats, selectNode, fitGenxNetwork, renderSimulationCanvas, tearDownSimulationCanvas } from '../graph.js';
 
 export function enterSimulationView() {
@@ -43,6 +44,16 @@ export function setupPerturbationControls() {
         const geneBInput = document.getElementById('synergy-gene-b');
         if (geneBInput) geneBInput.disabled = !enableSyn.checked;
     });
+    document.getElementById('run-synergy')?.addEventListener('click', () => {
+        const geneA = state.perturbGeneId || state.selectedGene;
+        const geneB = document.getElementById('synergy-gene-b')?.value?.trim().toUpperCase();
+        if (geneA && geneB) runSynergyAnalysis(geneA, geneB);
+    });
+    document.getElementById('synergy-gene-b')?.addEventListener('input', event => {
+        state.candidatePair = event.target.value.trim().toUpperCase() || null;
+    });
+    document.getElementById('save-gene-shortlist')?.addEventListener('click', () => saveShortlist({ genes: [state.perturbGeneId || state.selectedGene].filter(Boolean) }));
+    document.getElementById('save-pair-shortlist')?.addEventListener('click', () => saveShortlist({ pair: [state.perturbGeneId || state.selectedGene, state.candidatePair].filter(Boolean) }));
 
     // Run button
     document.getElementById('btn-simulate')?.addEventListener('click', runPerturbation);
@@ -115,9 +126,13 @@ export async function runPerturbation() {
 
     try {
         const body = {
+            cancer: state.cancerType || 'breast',
             gene_id:           state.perturbGeneId,
             perturbation_type: state.perturbationType,
             strength:          state.perturbationType === 'knockout' ? 1 : state.perturbStrength,
+            // The simulator displays primary RWR results only. The costly
+            // nine-scenario TSI ensemble remains available to API callers.
+            include_stability: false,
         };
         const res = await apiFetch(`${API_BASE}/api/perturb`, {
             method:  'POST',
@@ -129,6 +144,7 @@ export async function runPerturbation() {
             throw new Error(err.detail || `Server error HTTP ${res.status}`);
         }
         const data = await res.json();
+        state.lastPerturbationData = { data, cancer: state.cancerType || 'breast' };
 
         hideElem('results-empty-hint');
 
@@ -140,6 +156,14 @@ export async function runPerturbation() {
             displayRwrResults(data);
             applyRwrColoring();
         }
+        const affected = state.perturbationType === 'knockout'
+            ? (data.top_impacted || []).map(item => item.gene)
+            : (data.top_impacted_genes || []).map(item => item.gene);
+        await updatePathwayEnrichment(
+            [state.perturbGeneId, ...affected],
+            state.perturbationType === 'knockout' ? 'knockout' : 'rwr',
+            state.perturbGeneId,
+        );
 
         // Synergy (if enabled)
         const enableSyn = document.getElementById('enable-synergy');
@@ -245,33 +269,89 @@ export function animateKnockout(geneId) {
 }
 
 export async function runSynergyAnalysis(geneA, geneB) {
+    const runBtn = document.getElementById('run-synergy');
+    const results = document.getElementById('synergy-results');
+    if (runBtn) { runBtn.disabled = true; runBtn.textContent = 'Running synergy…'; }
+    if (results) { results.hidden = false; setElem('syn-score', 'Running several network solves…'); }
     try {
         const res = await apiFetch(`${API_BASE}/api/synergy`, {
             method:  'POST',
             headers: { 'Content-Type': 'application/json' },
-            body:    JSON.stringify({ gene_a: geneA, gene_b: geneB }),
+            body:    JSON.stringify({ gene_a: geneA, gene_b: geneB, cancer: state.cancerType || 'breast' }),
         });
         if (!res.ok) {
             const err = await res.json();
-            console.warn('Synergy analysis failed:', err.detail);
-            return;
+            throw new Error(err.detail || `Server error HTTP ${res.status}`);
         }
         const data = await res.json();
+        state.lastSynergyData = { data, cancer: state.cancerType || 'breast' };
         showElem('synergy-results');
         setElem('syn-pair', `${geneA} + ${geneB}`);
+        state.candidatePair = geneB;
+        const badge = document.getElementById('syn-evidence-badge');
+        const evidenceClass = data.evidence_classification || 'computational_candidate_only';
+        if (badge) {
+            badge.textContent = evidenceClass === 'validated_combination' ? 'Validated combination' : 'Computational candidate only';
+            badge.dataset.class = evidenceClass;
+        }
         // Optionally overlay synergy scores; for now, display text summary
         const topSyn = Object.entries(data.synergy_scores || {})
             .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
             .slice(0, 5)
             .map(([g, s]) => `${g}: ${fmt(s, 5)}`).join(', ');
-        const synResults = document.getElementById('synergy-results');
-        if (synResults) {
-            const p = synResults.querySelector('p.field-hint');
-            if (p) p.textContent = `Synergy top 5: ${topSyn || 'No data'}. Synergy(i) = Δr_(a+b)(i) − Δr_a(i) − Δr_b(i). Model-derived non-additivity — not synthetic lethality evidence.`;
-        }
+        setElem('syn-score', `Top synergy scores: ${topSyn || 'No data'}`);
+        setElem('syn-caveat', 'Model-derived non-additivity under the restart-seed model. Not synthetic lethality evidence.');
+        const topGenes = (data.top_synergy_genes || []).map(item => item.gene);
+        await updatePathwayEnrichment([geneA, geneB, ...topGenes], 'synergy', `${geneA} + ${geneB}`);
     } catch(err) {
         console.warn('Synergy request error:', err);
+        setElem('syn-score', `Synergy failed: ${err.message}`);
+    } finally {
+        if (runBtn) { runBtn.disabled = false; runBtn.textContent = 'Run synergy'; }
     }
+}
+
+async function updatePathwayEnrichment(genes, analysisType, context) {
+    const status = document.getElementById('pathway-enrichment-status');
+    const body = document.getElementById('pathway-enrichment-rows');
+    if (status) status.textContent = 'Calculating Reactome pathway enrichment…';
+    if (body) body.innerHTML = '<tr><td colspan="5" class="candidate-empty">Calculating…</td></tr>';
+    try {
+        const cancer = state.cancerType || 'breast';
+        const result = await getPathwayEnrichment(genes, { cancer, analysisType, context });
+        if ((state.cancerType || 'breast') !== cancer) return;
+        state.lastPathwayEnrichment = result;
+        if (status) status.textContent = `${result.query_gene_count} affected genes · ${result.pathways.length} pathways returned · ${analysisType} · ${context}`;
+        if (!body) return;
+        if (!result.pathways.length) {
+            body.innerHTML = '<tr><td colspan="5" class="candidate-empty">No Reactome pathways met the minimum overlap.</td></tr>';
+            return;
+        }
+        body.replaceChildren(...result.pathways.map(pathway => {
+            const row = document.createElement('tr');
+            for (const value of [
+                `${pathway.pathway} (${pathway.reactome_id})`,
+                (pathway.overlapping_genes || []).join(', '),
+                `${pathway.overlap_count}/${pathway.pathway_size}`,
+                Number(pathway.p_value).toExponential(2),
+                Number(pathway.q_value).toExponential(2),
+            ]) {
+                const cell = document.createElement('td');
+                cell.textContent = value;
+                row.append(cell);
+            }
+            return row;
+        }));
+    } catch (error) {
+        if (status) status.textContent = `Pathway enrichment unavailable: ${error.message}`;
+        if (body) body.innerHTML = '<tr><td colspan="5" class="candidate-empty">Could not calculate pathway enrichment.</td></tr>';
+    }
+}
+
+function saveShortlist(item) {
+    const items = getUserScopedValue('shortlist-pairs', []);
+    items.push({ ...item, saved_at: new Date().toISOString() });
+    setUserScopedValue('shortlist-pairs', items);
 }
 
 /* ═══════════════════════════════════════════════════════════════════
