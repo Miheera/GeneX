@@ -1,4 +1,4 @@
-"""SQLite-backed, revocable authentication for the GenX local workbench."""
+"""Self-contained dual-driver authentication storage for local and production use."""
 from __future__ import annotations
 
 import hashlib
@@ -19,6 +19,15 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 try:
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+    IntegrityError = psycopg2.IntegrityError
+except ImportError:  # SQLite development must not require PostgreSQL dependencies.
+    psycopg2 = None
+    RealDictCursor = None
+    IntegrityError = sqlite3.IntegrityError
+
+try:
     from dotenv import load_dotenv
     load_dotenv(Path(__file__).parents[1] / ".env", override=False)
 except ImportError:
@@ -30,35 +39,150 @@ EMAIL_GENERIC = "If an account exists for that email, a reset link is on its way
 SIGNUP_GENERIC = "If you can register with this email, we sent a verification link."
 _DUMMY_HASH = None
 
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+IS_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+DB_PATH = Path(os.getenv("GENX_AUTH_DATA_DIR", Path(__file__).parent / "data")) / "accounts.sqlite3"
 
-def database_path() -> Path:
-    """Return the configured account database path, creating its private directory."""
-    configured = os.environ.get("DATABASE_URL", "")
-    if configured.startswith("sqlite:///"):
-        path = Path(configured.removeprefix("sqlite:///"))
-    elif configured and not configured.startswith("sqlite:"):
-        raise RuntimeError("GenX auth currently supports SQLite DATABASE_URL values only.")
+SQLITE_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+        institution TEXT, research_area TEXT, pending_email TEXT, password_hash TEXT NOT NULL,
+        email_verified_at BIGINT, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at BIGINT NOT NULL, created_at BIGINT NOT NULL, last_used_at BIGINT NOT NULL,
+        user_agent TEXT, ip TEXT
+    )""",
+    """CREATE TABLE IF NOT EXISTS email_tokens (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        type TEXT NOT NULL CHECK(type IN ('verify','reset','email_change')),
+        token_hash TEXT NOT NULL UNIQUE, expires_at BIGINT NOT NULL, used_at BIGINT,
+        created_at BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS auth_attempts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL,
+        key_hash TEXT NOT NULL, created_at BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS user_preferences (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        theme TEXT NOT NULL DEFAULT 'system', default_perturbation TEXT NOT NULL DEFAULT 'inhibition',
+        default_signal_scale INTEGER NOT NULL DEFAULT 50, default_network_view TEXT NOT NULL DEFAULT 'seeds',
+        updated_at INTEGER NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )""",
+    "CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions(user_id)",
+    "CREATE INDEX IF NOT EXISTS email_tokens_user_type_idx ON email_tokens(user_id,type)",
+    "CREATE INDEX IF NOT EXISTS auth_attempts_lookup_idx ON auth_attempts(action,key_hash,created_at)",
+    "CREATE INDEX IF NOT EXISTS user_preferences_user_idx ON user_preferences(user_id)",
+)
+
+POSTGRES_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+        institution TEXT, research_area TEXT, pending_email TEXT, password_hash TEXT NOT NULL,
+        email_verified_at BIGINT, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at BIGINT NOT NULL, created_at BIGINT NOT NULL, last_used_at BIGINT NOT NULL,
+        user_agent TEXT, ip TEXT
+    )""",
+    """CREATE TABLE IF NOT EXISTS email_tokens (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        type TEXT NOT NULL CHECK(type IN ('verify','reset','email_change')),
+        token_hash TEXT NOT NULL UNIQUE, expires_at BIGINT NOT NULL, used_at BIGINT,
+        created_at BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS auth_attempts (
+        id SERIAL PRIMARY KEY, action TEXT NOT NULL, key_hash TEXT NOT NULL, created_at BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS user_preferences (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        theme TEXT NOT NULL DEFAULT 'system', default_perturbation TEXT NOT NULL DEFAULT 'inhibition',
+        default_signal_scale INTEGER NOT NULL DEFAULT 50, default_network_view TEXT NOT NULL DEFAULT 'seeds',
+        updated_at BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+    )""",
+    "CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions(user_id)",
+    "CREATE INDEX IF NOT EXISTS email_tokens_user_type_idx ON email_tokens(user_id,type)",
+    "CREATE INDEX IF NOT EXISTS auth_attempts_lookup_idx ON auth_attempts(action,key_hash,created_at)",
+    "CREATE INDEX IF NOT EXISTS user_preferences_user_idx ON user_preferences(user_id)",
+)
+
+
+def execute_query(conn, query: str, params=()):
+    """Run a statement using the active driver's placeholder and cursor conventions."""
+    if IS_POSTGRES:
+        query = query.replace("?", "%s")
+        cursor = conn.cursor()
     else:
-        data_dir = Path(os.environ.get("GENX_AUTH_DATA_DIR", Path(__file__).parent / "data" / "private"))
-        path = data_dir / "accounts.sqlite3"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
+        cursor = conn.cursor()
+    cursor.execute(query, params)
+    return cursor
 
 
-class _ClosingConnection(sqlite3.Connection):
+class _Connection:
+    """Connection context that commits on success and rolls back on failure."""
+    def __init__(self, raw):
+        self.raw = raw
+
+    def execute(self, query, params=()):
+        return execute_query(self.raw, query, params)
+
+    def executemany(self, query, params):
+        if IS_POSTGRES:
+            query = query.replace("?", "%s")
+        cursor = self.raw.cursor()
+        cursor.executemany(query, params)
+        return cursor
+
+    def __enter__(self):
+        return self
+
     def __exit__(self, exc_type, exc_value, traceback):
         try:
-            return super().__exit__(exc_type, exc_value, traceback)
+            self.raw.commit() if exc_type is None else self.raw.rollback()
         finally:
-            self.close()
+            self.raw.close()
 
 
-def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(database_path(), timeout=15, factory=_ClosingConnection)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+def get_db_connection():
+    """Connect to Render PostgreSQL when configured, otherwise local SQLite."""
+    global DATABASE_URL, IS_POSTGRES
+    DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+    IS_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+    if IS_POSTGRES:
+        if psycopg2 is None:
+            raise RuntimeError("DATABASE_URL selects PostgreSQL, but psycopg2 is not installed.")
+        return _Connection(psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor))
+    db_path = Path(os.getenv("GENX_AUTH_DATA_DIR", str(DB_PATH.parent))) / DB_PATH.name
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    raw = sqlite3.connect(str(db_path))
+    raw.row_factory = sqlite3.Row
+    raw.execute("PRAGMA foreign_keys = ON")
+    return _Connection(raw)
 
+
+def _connect():
+    """Backward-compatible alias for existing auth operations."""
+    return get_db_connection()
+
+
+def init_db() -> None:
+    """Create the complete auth schema for the selected database driver."""
+    global DATABASE_URL, IS_POSTGRES
+    DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+    IS_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+    schema = POSTGRES_SCHEMA if IS_POSTGRES else SQLITE_SCHEMA
+    with get_db_connection() as conn:
+        for statement in schema:
+            conn.execute(statement)
+        conn.execute("INSERT INTO schema_migrations(version) VALUES(?) ON CONFLICT(version) DO NOTHING", (1,))
 
 def _password_context():
     try:
@@ -129,96 +253,7 @@ def _check_password(stored_hash: str, password: str) -> tuple[bool, bool]:
 
 
 def initialize_auth_store() -> None:
-    """Apply idempotent SQLite migrations, preserving accounts from the prior prototype."""
-    with _connect() as conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)")
-        existing = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
-        if existing:
-            columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
-            if "email_key" in columns and "name" not in columns:
-                conn.execute("ALTER TABLE users RENAME TO users_legacy_v1")
-        conn.executescript("""
-            CREATE TABLE IF NOT EXISTS users (
-                id TEXT PRIMARY KEY,
-                email TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                name TEXT NOT NULL,
-                institution TEXT,
-                research_area TEXT,
-                pending_email TEXT,
-                password_hash TEXT NOT NULL,
-                email_verified_at INTEGER,
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS sessions (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                expires_at INTEGER NOT NULL,
-                created_at INTEGER NOT NULL,
-                last_used_at INTEGER NOT NULL,
-                user_agent TEXT,
-                ip TEXT
-            );
-            CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions(user_id);
-            CREATE TABLE IF NOT EXISTS email_tokens (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                type TEXT NOT NULL CHECK(type IN ('verify','reset','email_change')),
-                token_hash TEXT NOT NULL UNIQUE,
-                expires_at INTEGER NOT NULL,
-                used_at INTEGER,
-                created_at INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS email_tokens_user_type_idx ON email_tokens(user_id,type);
-            CREATE TABLE IF NOT EXISTS auth_attempts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                action TEXT NOT NULL,
-                key_hash TEXT NOT NULL,
-                created_at INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS auth_attempts_lookup_idx ON auth_attempts(action,key_hash,created_at);
-        """)
-        legacy = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='users_legacy_v1'").fetchone()
-        if legacy:
-            rows = conn.execute("SELECT institution,email,password_salt,password_hash,created_at FROM users_legacy_v1").fetchall()
-            for row in rows:
-                email = str(row["email"]).strip().lower()
-                if not EMAIL_RE.fullmatch(email):
-                    continue
-                salt = bytes(row["password_salt"])
-                digest = bytes(row["password_hash"])
-                encoded = f"pbkdf2$310000${salt.hex()}${digest.hex()}"
-                now = int(time.time())
-                conn.execute("INSERT OR IGNORE INTO users(id,email,name,institution,password_hash,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
-                             (str(uuid.uuid4()), email, email.split("@", 1)[0], row["institution"], encoded, int(row["created_at"]), now))
-            conn.execute("DROP TABLE users_legacy_v1")
-        user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
-        if "research_area" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN research_area TEXT")
-        if "pending_email" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN pending_email TEXT")
-        token_schema = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='email_tokens'").fetchone()
-        if token_schema and "email_change" not in (token_schema["sql"] or ""):
-            conn.execute("ALTER TABLE email_tokens RENAME TO email_tokens_legacy")
-            conn.executescript("""CREATE TABLE email_tokens (
-                id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                type TEXT NOT NULL CHECK(type IN ('verify','reset','email_change')),
-                token_hash TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL, used_at INTEGER, created_at INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS email_tokens_user_type_idx ON email_tokens(user_id,type);""")
-            conn.execute("INSERT INTO email_tokens SELECT * FROM email_tokens_legacy")
-            conn.execute("DROP TABLE email_tokens_legacy")
-        conn.execute("""CREATE TABLE IF NOT EXISTS user_preferences (
-            user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-            theme TEXT NOT NULL DEFAULT 'system',
-            default_perturbation TEXT NOT NULL DEFAULT 'inhibition',
-            default_signal_scale INTEGER NOT NULL DEFAULT 50,
-            default_network_view TEXT NOT NULL DEFAULT 'seeds',
-            updated_at INTEGER NOT NULL
-        )""")
-        conn.execute("CREATE INDEX IF NOT EXISTS user_preferences_user_idx ON user_preferences(user_id)")
-        conn.execute("INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(1,?)", (int(time.time()),))
-
+    init_db()
 
 def _normalize_email(email: str) -> str:
     value = email.strip().lower()
@@ -227,7 +262,7 @@ def _normalize_email(email: str) -> str:
     return value
 
 
-def _user_dict(row: sqlite3.Row) -> dict[str, Any]:
+def _user_dict(row) -> dict[str, Any]:
     return {"id": row["id"], "name": row["name"], "email": row["email"],
             "institution": row["institution"], "emailVerified": row["email_verified_at"] is not None}
 
@@ -307,7 +342,7 @@ def save_preferences(user_id: str, values: dict[str, Any]) -> dict[str, Any]:
 def _send_email(recipient: str, subject: str, body: str) -> None:
     """Send via configured SMTP; log a token-free summary in local development."""
     host = os.environ.get("SMTP_HOST")
-    sender = os.environ.get("MAIL_FROM", "GenX <no-reply@localhost>")
+    sender = os.environ.get("SMTP_FROM_EMAIL") or os.environ.get("MAIL_FROM", "GenX <no-reply@localhost>")
     if not host:
         if os.environ.get("APP_ENV", "development").casefold() != "production":
             safe_body = re.sub(r"https?://\S+", "[private link omitted]", body)
@@ -319,7 +354,8 @@ def _send_email(recipient: str, subject: str, body: str) -> None:
     message["Subject"] = subject
     message.set_content(body)
     port = int(os.environ.get("SMTP_PORT", "587"))
-    username, password = os.environ.get("SMTP_USERNAME"), os.environ.get("SMTP_PASSWORD")
+    username = os.environ.get("SMTP_USER") or os.environ.get("SMTP_USERNAME")
+    password = os.environ.get("SMTP_PASSWORD")
     with smtplib.SMTP(host, port, timeout=15) as smtp:
         if os.environ.get("SMTP_USE_TLS", "true").casefold() == "true":
             smtp.starttls(context=ssl.create_default_context())
@@ -358,7 +394,7 @@ def _limit(action: str, request: Request, email: str | None, *, maximum: int = 5
         keys.add(hashlib.sha256(f"email:{email}".encode()).hexdigest())
     with _connect() as conn:
         conn.execute("DELETE FROM auth_attempts WHERE created_at<?", (now - window,))
-        exceeded = any(conn.execute("SELECT COUNT(*) FROM auth_attempts WHERE action=? AND key_hash=? AND created_at>=?", (action, key, now - window)).fetchone()[0] >= maximum for key in keys)
+        exceeded = any(conn.execute("SELECT COUNT(*) AS attempt_count FROM auth_attempts WHERE action=? AND key_hash=? AND created_at>=?", (action, key, now - window)).fetchone()["attempt_count"] >= maximum for key in keys)
         if exceeded:
             raise HTTPException(status_code=429, detail="Too many attempts. Wait 15 minutes and try again.")
         conn.executemany("INSERT INTO auth_attempts(action,key_hash,created_at) VALUES(?,?,?)", [(action, key, now) for key in keys])
@@ -390,7 +426,7 @@ def create_account(name: str, email: str, institution: str | None, password: str
             user_id = str(uuid.uuid4())
             conn.execute("INSERT INTO users(id,email,name,institution,password_hash,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
                          (user_id, email, name, institution, password_hash, now, now))
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         return False
     token = _issue_email_token(user_id, "verify", 24 * 60 * 60)
     verify_url = _mail_url("/auth/verify", token)
@@ -471,7 +507,7 @@ def verify_email(token: str) -> bool:
     now = int(time.time())
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     with _connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("BEGIN")
         row = conn.execute("SELECT user_id FROM email_tokens WHERE token_hash=? AND type='verify' AND used_at IS NULL AND expires_at>?", (token_hash, now)).fetchone()
         if not row:
             return False
@@ -520,7 +556,7 @@ def reset_password(token: str, new_password: str) -> bool:
             return False
     password_hash = _hash_password(new_password)
     with _connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("BEGIN")
         now = int(time.time())
         row = conn.execute("SELECT user_id FROM email_tokens WHERE token_hash=? AND type='reset' AND used_at IS NULL AND expires_at>?", (token_hash, now)).fetchone()
         if not row:

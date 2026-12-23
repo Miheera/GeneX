@@ -75,7 +75,7 @@ SUPPORTED_CANCERS: dict[str, str] = {
     "colorectal": "Colorectal Cancer (COAD)",
     "lung": "Lung Adenocarcinoma (LUAD)",
     "ovary": "Ovarian Serous Carcinoma (OV)",
-    "prostate": "Prostate Adenocarcinoma (PRAD)",
+    "melanoma": "Skin Cutaneous Melanoma (SKCM)",
 }
 
 
@@ -111,11 +111,13 @@ _dev_origins = [
     "http://localhost:5173", "http://127.0.0.1:3000", "http://localhost:8000",
     "http://127.0.0.1:8000",
 ]
-if os.environ.get("APP_ENV", "").casefold() == "production":
-    _app_url = urlsplit(os.environ.get("APP_URL", "https://localhost"))
-    _cors_origins = [f"{_app_url.scheme}://{_app_url.netloc}"]
-else:
-    _cors_origins = _dev_origins
+_configured_origins = []
+for _origin in (os.environ.get("FRONTEND_URL", ""), os.environ.get("APP_URL", "")):
+    for _value in _origin.split(","):
+        _value = _value.strip().rstrip("/")
+        if _value:
+            _configured_origins.append(_value)
+_cors_origins = list(dict.fromkeys(_configured_origins or _dev_origins))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -155,9 +157,12 @@ async def attach_scope_header(request: Request, call_next):
 
 
 def _set_session_cookie(response: Response, raw_id: str, expires_at: int, remember: bool) -> None:
+    same_site = os.environ.get("COOKIE_SAMESITE", "lax").casefold()
+    if same_site not in {"lax", "strict", "none"}:
+        same_site = "lax"
     cookie_options = {"key": "genx_session", "value": raw_id, "httponly": True,
         "secure": os.environ.get("COOKIE_SECURE", "true" if os.environ.get("APP_ENV", "").casefold() == "production" else "false").casefold() == "true",
-                      "samesite": "lax", "path": "/"}
+                      "samesite": same_site, "path": "/"}
     if remember:
         cookie_options["max_age"] = max(0, expires_at - int(time.time()))
     response.set_cookie(**cookie_options)
@@ -852,10 +857,70 @@ async def structural_expression_analysis():
 
 
 @app.get("/api/analysis/depmap-validation", tags=["Analysis"])
-async def depmap_validation_analysis():
-    """Serve the frozen target-level DepMap validation and sensitivity summaries."""
+async def depmap_validation_analysis(cancer: Literal["breast", "colorectal", "lung", "ovary", "melanoma"] = "breast"):
+    """Serve target-level DepMap validation metrics for a configured cohort."""
+    if cancer not in SUPPORTED_CANCERS:
+        raise HTTPException(status_code=422, detail=f"Unsupported cancer type. Choose one of: {', '.join(SUPPORTED_CANCERS)}")
     repo_root = Path(__file__).resolve().parents[1]
     results_dir = repo_root / "validation" / "results"
+    multi_path = results_dir / "multi_cohort_depmap_metrics.json"
+    if multi_path.exists():
+        try:
+            with multi_path.open(encoding="utf-8") as f:
+                document = json.load(f)
+            if cancer not in document.get("cohorts", {}):
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"DepMap validation artifacts do not contain the requested {cancer} cohort. Regenerate the multi-cohort benchmark after supplying its graph and expression inputs.",
+                )
+            cohort = document["cohorts"][cancer]
+            metric_rows = cohort["metrics"]
+            primary_row = next(row for row in metric_rows if row["metric"] == "global_efficiency_collapse_abs_pct")
+            degree_row = next(row for row in metric_rows if row["metric"] == "degree_centrality")
+            display_names = {
+                "degree_centrality": "Degree centrality",
+                "betweenness_centrality": "Betweenness centrality",
+                "global_efficiency_collapse_abs_pct": "Global efficiency collapse |ΔE%|",
+                "unweighted_rwr_differential_flux": "Unweighted RWR differential flux",
+                "tissue_weighted_rwr_differential_flux": "Tissue-weighted RWR differential flux",
+            }
+            metric_summaries = [{"metric": row["metric"], "label": display_names.get(row["metric"], row["metric"]),
+                                 "N": row["target_count"], "spearman_rho": row["spearman_rho"],
+                                 "asymptotic_p_value": row["asymptotic_p_value"], "fdr_q_value": row["fdr_q_value"],
+                                 "bootstrap_ci_lower": row["bootstrap_ci_lower"], "bootstrap_ci_upper": row["bootstrap_ci_upper"],
+                                 "bootstrap_replicates": row["bootstrap_replicates"], "bootstrap_seed": row["bootstrap_seed"]}
+                                for row in metric_rows]
+            points = [{"gene": row["gene"], "impact": row["global_efficiency_collapse_abs_pct"],
+                       "dependency": row["dependency"], "median_chronos": row["median_chronos"],
+                       "n_models": row["n_models"], "degree": row["degree_centrality"]} for row in cohort["points"]]
+            primary = {"N": primary_row["target_count"], "spearman_rho": primary_row["spearman_rho"],
+                       "p_value": primary_row["asymptotic_p_value"], "fdr_q_value": primary_row["fdr_q_value"],
+                       "bootstrap_ci_lower": primary_row["bootstrap_ci_lower"], "bootstrap_ci_upper": primary_row["bootstrap_ci_upper"],
+                       "bootstrap_B": primary_row["bootstrap_replicates"], "bootstrap_seed": primary_row["bootstrap_seed"]}
+            degree = {"N": degree_row["target_count"], "spearman_rho": degree_row["spearman_rho"],
+                      "p_value": degree_row["asymptotic_p_value"], "fdr_q_value": degree_row["fdr_q_value"],
+                      "details": "Spearman(baseline unweighted degree centrality, negative median Chronos)"}
+            return {"provenance": document["provenance"], "cancer": cancer,
+                    "cohort": {"lineage": cohort["lineage"], "graph_nodes": cohort["nodes"], "graph_edges": cohort["edges"],
+                               "metadata_models": cohort["metadata_model_count"], "represented_models": cohort["represented_model_count"],
+                               "target_count": cohort["target_count"]},
+                    "primary": {**primary, "asymptotic_p": primary["p_value"]}, "degree_baseline": degree,
+                    "metric_summaries": metric_summaries, "sensitivities": [],
+                    "methodology": document.get("methodology", {}),
+                    "tissue_weighted_rwr_comparison": [
+                        {"predictor": row["metric"], "N": row["target_count"], "spearman_rho": row["spearman_rho"],
+                         "two_sided_p_value": row["asymptotic_p_value"], "bootstrap_ci_lower": row["bootstrap_ci_lower"],
+                         "bootstrap_ci_upper": row["bootstrap_ci_upper"], "bootstrap_replicates": row["bootstrap_replicates"],
+                         "fdr_q_value": row["fdr_q_value"], "fdr_significant_q_lt_0_05": row["fdr_q_value"] < 0.05}
+                        for row in metric_rows if "rwr" in row["metric"]],
+                    "points": points,
+                    "methodology_note": f"Retrospective target-level association; outcome is negative median finite Chronos score across lineage-matched represented DepMap models. Global efficiency uses {document.get('methodology', {}).get('global_efficiency_source_count', 25)} deterministic sampled sources. Missing values were not imputed. This is not a trained prediction model.",
+                    "scope_framing": SCOPE_FRAMING}
+        except (KeyError, ValueError, StopIteration, OSError, TypeError) as exc:
+            logger.exception("Could not read multi-cohort DepMap validation artifacts")
+            raise HTTPException(status_code=500, detail="Multi-cohort DepMap validation artifacts are malformed or incomplete.") from exc
+    if cancer != "breast":
+        raise HTTPException(status_code=404, detail="Multi-cohort DepMap validation artifacts are not available.")
     target_path = repo_root / "validation" / "depmap_validation_target_table.csv"
     primary_path = results_dir / "depmap_primary_result.csv"
     sensitivity_path = results_dir / "depmap_sensitivity_results.csv"
@@ -921,9 +986,14 @@ async def depmap_validation_analysis():
         raise HTTPException(status_code=500, detail="Frozen DepMap validation artifacts are malformed or incomplete.") from exc
 
 
+# Descriptive alias used by direct endpoint tests and API consumers.
+get_depmap_validation = depmap_validation_analysis
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # HEALTH CHECK
 # ─────────────────────────────────────────────────────────────────────────────
+@app.get("/healthz", tags=["Utility"])
 @app.get("/health", tags=["Utility"])
 async def health_check() -> dict:
     G = graph_loader.G

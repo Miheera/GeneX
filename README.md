@@ -2,7 +2,7 @@
 
 > GenX is an **Interactive Exploratory Network Analysis & Computational Hypothesis Generation Workbench**. Its outputs prioritize candidate target combinations for downstream wet-lab validation, rather than serving as clinical diagnostic predictors.
 
-GenX is a research prototype for exploring a human gene-association network and examining how network structure changes under virtual perturbations. Its current shipped network is breast-cancer-focused. The application is not a clinical tool and its scores are not experimentally calibrated biological response predictions.
+GenX is a research prototype for exploring configured human gene-association networks and examining how network structure changes under virtual perturbations. The benchmark covers breast, colorectal, lung, ovary, and skin melanoma. Scores are not experimentally calibrated biological response predictions or clinical results.
 
 ## Run GenX
 
@@ -58,16 +58,16 @@ For a deterministic raw-source edge rebuild, set `GRAPH_REBUILD_FROM_RAW=1` befo
 - The cancer selector retains future-scope options, but the current network and analysis outputs are breast-cancer-specific. Only the breast network is served by the API.
 - The dashboard does not provide a validated disease-association score; that value is shown as unavailable.
 - The DGIdb view shows interaction claims alongside a structural-impact ranking. It does not use the Open Targets Platform and does not predict drug response or efficacy.
-- Knockout and propagation analyses are network calculations, not experimental perturbations. In the current DepMap evaluation, the tissue-weighted RWR flux association remains significant after BH correction (N=846 genes, q=3.53×10⁻⁵); the structural-impact metric remains nonsignificant (N=846, q=0.155). See [the validation summary](validation/results/depmap_validation_summary.md).
+- Knockout and propagation analyses are network calculations, not experimental perturbations. The refreshed benchmark compares breast, colorectal, lung, ovary, and skin melanoma; its SKCM graph contains 750 expressed nodes, 6,083 t900 edges, and 67 represented DepMap models.
 - If the graph API is unavailable or an unsupported cancer is selected, the dashboard displays an error rather than substituting synthetic network data.
 
 ## Data and validation
 
 Primary data artifacts and generated analysis outputs are under `backend/data/`. Pipeline scripts are under `backend/pipeline/`; source notes and provenance are in `backend/data/DATA_SOURCES.md` and `validation/lincs/validation_data_availability_report.md`.
 
-The reproducible DepMap evaluation script and frozen inputs/outputs are under `validation/`. Its current cohort includes 50 breast models with dependency rows out of 83 metadata-eligible models. See the validation summary for the design, missingness, and interpretation.
+The earlier breast-only frozen virtual-knockout evaluation and its inputs/outputs are under `validation/`; it includes 50 represented breast models from 83 metadata-eligible models. The current five-cohort metric comparison is documented separately in `validation/results/multi_cohort_depmap_metrics.csv` and `DOCUMENTATION.md`.
 
-The frozen cohort maps exact approved HGNC symbols (or exact unique aliases/previous symbols) through Entrez IDs to exact unique DepMap `SYMBOL (Entrez ID)` columns. Of the cleaned graph genes, 855 map uniquely and 846 meet the requirement for at least 10 finite values among the 50 represented breast cancer models. Exact model IDs and inclusion decisions are in `validation/depmap_validation_analysis_manifest.json` and `validation/frozen_depmap_validation_cohort.csv`; gene-level mapping decisions are in `validation/audit/depmap_genx_gene_mapping.csv`.
+The breast-only frozen cohort maps exact approved HGNC symbols (or exact unique aliases/previous symbols) through Entrez IDs to exact unique DepMap `SYMBOL (Entrez ID)` columns. Its ≥10 finite-value rule and target count of 846 apply only to that separate analysis. Exact model IDs and inclusion decisions are in `validation/depmap_validation_analysis_manifest.json` and `validation/frozen_depmap_validation_cohort.csv`; gene-level mapping decisions are in `validation/audit/depmap_genx_gene_mapping.csv`.
 
 Run the exploratory comparison between sampled-source unweighted efficiency loss, tissue-weighted RWR flux, and the frozen DepMap dependency outcome from the repository root:
 
@@ -79,25 +79,21 @@ This uses the frozen target-level DepMap table and the current arithmetic TCGA-e
 
 ### Current DepMap results
 
-| Predictor | N | Spearman ρ | p | 95% bootstrap CI | BH q |
-|---|---:|---:|---:|---:|---:|
-| Unweighted topological efficiency drop | 846 | +0.0303 | 0.3789 | [−0.0371, +0.0991] | 0.3789 |
-| Arithmetic tissue-weighted RWR L₁ flux | 846 | +0.1500 | 1.18 × 10⁻⁵ | [+0.0825, +0.2165] | 3.53 × 10⁻⁵ |
-| Tissue-weighted structural efficiency drop | 846 | +0.0561 | 0.1032 | [−0.0056, +0.1201] | 0.1548 |
+The benchmark pipeline compares degree centrality, betweenness centrality, sampled-source global-efficiency collapse, unweighted RWR flux, and tissue-weighted RWR flux against negative median Chronos. See the complete 25-row result set in the checked-in CSV/JSON artifacts and the generated LaTeX table snippet.
 
-The outcomes use negative median Chronos across 50 breast cancer DepMap model IDs represented in the matrix. These are retrospective cohort associations, not causal or patient-level predictions. In the regenerated arithmetic-weighted sensitivity report, 3/36 RWR configurations exceed rank R² = 0.85 against the reference; the arithmetic weighting, α = 0.85, and STRING c ≥ 900 setting remains an operational reference regime, not a universally optimal setting. Use `python plot_depmap_correlation.py` to write the publication PNG and SVG under `validation/results/`. Full results, the tool positioning matrix, test status, and the 11-point methodological boundary are in [DOCUMENTATION.md](DOCUMENTATION.md).
+These are retrospective gene-level associations, not causal or patient-level predictions. The breast-only frozen knockout report below is a separate analysis with a different impact definition and eligibility rule.
 
 ### 11-point methodological boundary
 
 1. STRING combined scores describe gene association evidence, not necessarily physical, directed, activating, or causal interactions.
-2. The shipped graph and analyses are breast-cancer-focused; they do not establish performance in other diseases or tissues.
+2. The five-cohort benchmark is a retrospective comparison within these configured TCGA graph and DepMap lineages; it does not establish performance in other diseases or tissues.
 3. Expression-weighted edges contextualize the graph with a selected profile; they do not model regulation, protein abundance, or causal signaling.
 4. RWR describes diffusion over a graph operator, not biological time, kinetic rates, or dose-response.
 5. Differential RWR uses a uniform-seed computational baseline, not an experimentally measured untreated state.
 6. Inhibition and overexpression apply score sign conventions on a fixed graph; they do not physically perturb expression.
 7. Virtual knockout removes a node and measures graph structure; efficiency and betweenness changes are not cell death or essentiality measurements.
 8. Combinatorial synergy is non-additivity of calculated network scores, not demonstrated synthetic lethality.
-9. DepMap metrics are retrospective cohort associations across 50 represented breast DepMap model IDs and 846 eligible gene targets, not prospective, causal, or patient-level predictions.
+9. DepMap metrics are retrospective gene-level cohort associations; SKCM uses 67 represented models after expression-based graph filtering. They are not prospective, causal, or patient-level predictions.
 10. DGIdb, COSMIC, and other imported annotations are evidence records; they do not establish approval, target engagement, efficacy, or patient suitability.
 11. GenX prioritizes hypotheses for downstream wet-lab work such as dual-CRISPR or Perturb-seq. It is not a deterministic ODE kinetic simulator, clinical diagnostic predictor, or treatment recommendation system.
 

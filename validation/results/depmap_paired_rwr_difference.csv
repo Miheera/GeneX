@@ -1,0 +1,3 @@
+cancer,lineage,target_count,observed_delta_rho_tissue_minus_unweighted,bootstrap_ci_lower,bootstrap_ci_upper,bootstrap_replicates_valid,bootstrap_seed,ci_excludes_zero
+breast,BRCA,852,0.006834341165403504,-0.022200739983820824,0.03536734443242872,10000,20260929,False
+ovary,OV,778,0.0575509560126964,0.02700197816888665,0.08791316501677535,10000,20260929,True

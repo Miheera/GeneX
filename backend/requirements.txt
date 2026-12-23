@@ -18,3 +18,4 @@ reportlab>=4.2,<5
 numpy>=1.23.5,<2.3
 scipy==1.14.1
 lifelines==0.30.0
+psycopg2-binary>=2.9.9

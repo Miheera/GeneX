@@ -31,6 +31,8 @@ def test_open_targets_splits_high_impact_genes_and_writes_note(tmp_path):
 
     assert result["top_n"] == 4
     assert result["ranking_method"] == "weighted_betweenness"
+    assert all(row["ranking_method"] == result["ranking_method"]
+               for row in result["druggable"] + result["open_targets"] + result["annotation_unavailable"])
     assert result["druggable"][0]["gene_symbol"] == "H"
     assert {row["gene_symbol"] for row in result["open_targets"]} == {"A", "C"}
     assert result["methodology_note"] == METHODOLOGY_NOTE

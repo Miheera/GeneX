@@ -77,7 +77,7 @@
                 <label class="profile-frame__field" for="profile-default-cancer">Default cancer cohort
                     <select id="profile-default-cancer">
                         <option value="breast">Breast</option><option value="colorectal">Colorectal</option>
-                        <option value="lung">Lung</option><option value="ovary">Ovary</option><option value="prostate">Prostate</option>
+                        <option value="lung">Lung</option><option value="ovary">Ovary</option><option value="melanoma">Skin Melanoma</option>
                     </select>
                 </label>
                 <fieldset class="profile-frame__fieldset">
@@ -559,7 +559,7 @@
                     <section class="panel-section">
                         <h2 class="section-label">Benchmark design</h2>
                         <div class="info-card">
-                            <p>Predictor: absolute global-efficiency change (%) after virtual node deletion (GenX knockout impact).</p>
+                            <p>Primary scatter predictor: absolute unweighted global-efficiency change (%) after virtual node deletion. Metric comparisons include degree, betweenness, efficiency collapse, and both RWR flux variants.</p>
                             <p>Outcome: −median Chronos gene-effect score across represented cancer models (higher = stronger dependency under this sign convention).</p>
                             <p>Cohort: DepMap Public 26Q1. Genes required ≥10 finite model values. Missing gene/model cells are not estimated.</p>
                         </div>
@@ -579,9 +579,9 @@
                         <div id="depmap-methodology" class="methodology-note"></div>
 
                         <div class="stat-row" id="depmap-stats">
-                            <div class="stat-chip"><span class="stat-val" id="depmap-rho">—</span><span class="stat-lbl">GenX Spearman ρ</span></div>
+                            <div class="stat-chip"><span class="stat-val" id="depmap-rho">—</span><span class="stat-lbl">Efficiency collapse ρ</span></div>
                             <div class="stat-chip"><span class="stat-val" id="depmap-ci">—</span><span class="stat-lbl">95% bootstrap CI</span></div>
-                            <div class="stat-chip"><span class="stat-val" id="depmap-degree-rho">—</span><span class="stat-lbl">Degree baseline ρ</span></div>
+                            <div class="stat-chip"><span class="stat-val" id="depmap-degree-rho">—</span><span class="stat-lbl">Degree centrality ρ</span></div>
                             <div class="stat-chip"><span class="stat-val" id="depmap-target-count">—</span><span class="stat-lbl">Genes compared</span></div>
                         </div>
                         <p class="field-hint" id="depmap-pvalues"></p>
@@ -590,21 +590,22 @@
 
                         <div class="chart-header-row">
                             <div>
-                                <span class="chart-title">GenX knockout impact vs. DepMap dependency</span>
-                                <span class="chart-subtitle">Frozen DepMap Public 26Q1 breast cohort — one point per eligible gene</span>
+                                <span class="chart-title">Efficiency collapse vs. DepMap dependency</span>
+                                <span class="chart-subtitle" id="depmap-chart-subtitle">Frozen DepMap Public 26Q1 cohort — one point per represented target gene</span>
                             </div>
+                            <span class="coverage-status" id="depmap-audit-badge">Tissue-weighted RWR BH q: —</span>
                         </div>
                         <div id="depmap-scatter" class="chart-area" style="min-height:420px;"></div>
 
                         <details class="sensitivity-details">
-                            <summary>Sensitivity analyses</summary>
+                            <summary>Metric comparisons</summary>
                             <div class="table-scroll">
                                 <table class="data-table">
-                                    <thead><tr><th>Analysis</th><th>Genes (N)</th><th>Spearman ρ</th><th>p-value</th></tr></thead>
+                                    <thead><tr><th>Metric</th><th>Genes (N)</th><th>Spearman ρ</th><th>p-value</th><th>BH FDR q</th></tr></thead>
                                     <tbody id="depmap-sensitivity-rows"></tbody>
                                 </table>
                             </div>
-                            <p class="field-hint">Sensitivity rows are descriptive checks of the same frozen target set; they do not replace the prespecified primary result.</p>
+                            <p class="field-hint">Each row is a separate baseline or model metric on the cohort's matched target set. q-values use Benjamini–Hochberg correction across these five metrics within the selected cohort.</p>
                         </details>
 
                         <p class="field-hint" id="depmap-cohort-counts"></p>

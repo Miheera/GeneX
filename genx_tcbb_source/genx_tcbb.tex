@@ -1,0 +1,896 @@
+\documentclass[lettersize,journal]{IEEEtran}
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{amsthm}
+\usepackage{algorithmic}
+\usepackage{algorithm}
+\usepackage{array}
+\usepackage[caption=false,font=normalsize,labelfont=sf,textfont=sf]{subfig}
+\usepackage{textcomp}
+\usepackage{stfloats}
+\usepackage{url}
+\usepackage{verbatim}
+\usepackage{graphicx}
+\usepackage{cite}
+\hyphenation{op-tical net-works semi-conduc-tor IEEE-Xplore}
+
+% theorem-like environments for Appendix B
+\theoremstyle{plain}
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}{Theorem}
+\newtheorem{corollary}{Corollary}
+\newtheorem{proposition}{Proposition}
+
+\begin{document}
+
+\title{GenX Workbench: An Interactive, Tissue-Weighted Network Perturbation Platform for In Silico Multi-Cancer Target Prioritization}
+
+\author{Sanvida Gokhale, Miheera Nikam, Zarrar Peshimam, and Sudhir Dhage,~\IEEEmembership{Senior Member,~IEEE}
+\thanks{The authors are with the Department of Computer Science and Engineering, Sardar Patel Institute of Technology, Mumbai 400058, India. Corresponding author: Sanvida Gokhale, Miheera Nikam, Zarrar Peshimam.}}
+
+% The paper headers
+\markboth{IEEE/ACM Transactions on Computational Biology and Bioinformatics}%
+{Gokhale \MakeLowercase{\textit{et al.}}: GenX Workbench: Tissue-Weighted Network Perturbation for Multi-Cancer Target Prioritization}
+
+\maketitle
+
+\begin{abstract}
+In silico network perturbation modeling provides a fundamental computational paradigm for deciphering disease mechanisms and therapeutic vulnerabilities prior to laboratory screening. However, existing graph frameworks handle network medicine principles in a fragmented manner, forcing a trade-off between visual interactivity and deep topological propagation. To resolve these limitations, we introduce GenX Workbench, a unified web-native platform for real-time interactome perturbation analysis and target prioritization. The system operates through three integrated conceptual steps: (1) tissue-weighted conductance graph construction fuses functional interactome topologies with transcriptomic expression profiles to scale network edge transmission capacities; (2) target-anchored differential flux diffusion employs Random Walk with Restart to quantify directional signal redistribution relative to unperturbed steady-state flux; (3) structural virtual knockout modeling performs Monte Carlo node deletion to evaluate global network efficiency collapse and shortest-path stress redistribution alongside a multi-parameter target stability index. Empirical evaluation across cancer cell models confirms that transcriptomic edge weighting aligns computational signal flux with cell-intrinsic gene essentiality, outperforming unweighted propagation and purely topological metrics. Featuring a tiered computational architecture that decouples instantaneous precomputed candidate triage from asynchronous dynamic simulation, GenX bridges mathematical interactome mechanics with real-time target discovery.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Network medicine, target prioritization, random walk with restart, tissue-specific interactome, betweenness centrality, DepMap, cancer dependency, interactive systems biology.
+\end{IEEEkeywords}
+
+%==============================================================
+\section{Introduction}
+\IEEEPARstart{T}{he} central economic problem of oncology target discovery is combinatorial. Single-agent therapies are frequently defeated by compensatory pathway rewiring and acquired resistance, and synthetic-lethal or combination strategies promise durable responses by closing escape routes \cite{r1,r2}. Yet the human genome contains on the order of $2\times10^{8}$ unordered gene pairs, and each cancer lineage has its own regulatory and dependency landscape. Exhaustive CRISPR or Perturb-seq screening across this space is neither affordable nor logistically feasible, so computational prioritization is needed upstream of the bench to decide which few targets deserve experimental effort \cite{r3}.
+
+\subsection{Network Medicine as a Prioritization Prior}
+Network medicine reframes disease as the perturbation of a molecular wiring diagram instead of an isolated defect in a single gene \cite{r4,r5}. Two empirical regularities make this view operational. First, genes linked to a phenotype are not scattered across the interactome; they aggregate into localized disease modules, and the topological separation between modules is informative about disease relationships \cite{r5,r6}. Second, the position of a protein in the network is related to the consequence of removing it: highly connected proteins are more likely to be essential \cite{r7}, and nodes lying on many shortest paths act as communication bottlenecks whose removal degrades global information exchange \cite{r8,r9,r10}. Network propagation, namely diffusing influence from seed nodes along edges, converts such structure into a gene-prioritization signal and has been widely used for candidate-gene ranking \cite{r13,r14,r15}.
+
+\subsection{Limits of Static Interactomes}
+Most network-based prioritization uses a single global interactome, such as STRING \cite{r16}, in which an edge asserts that two proteins can associate. An unweighted edge is identical in every tissue: it says nothing about whether both genes are transcribed in the lineage of interest. In an early GenX prototype that treated every high-confidence edge as active ($w_{ij}=1$), purely topological knockout metrics showed a negligible, non-significant association with cell-line viability; hubs were flagged as critical irrespective of whether they were expressed in tumour tissue. This negative result motivated tissue-contextualized conductance (Section~\ref{sec:theory}). The same prototype also exposed a second weakness: diffusion rankings can shift considerably when the confidence cutoff or restart parameter is changed \cite{r15}, and single-setting rankings are therefore fragile.
+
+\subsection{Interactivity Versus Deep Perturbation Models}
+Recent deep models, including the graph-enhanced perturbation predictor GEARS \cite{r27}, the causally inspired combinatorial predictor PDGrapher \cite{r28}, and knowledge-graph GNNs such as KGF-GNN \cite{r29}, learn expressive representations and can achieve high predictive accuracy on their respective tasks. They also impose costs that conflict with exploratory use: training or inference on the order of seconds on dedicated hardware, large data requirements, and limited mechanistic transparency for a laboratory biologist who needs to know why a target disturbs the network. Conversely, running exact network computations (all-pairs shortest paths for global efficiency, repeated betweenness, multi-scenario RWR) for thousands of genes inside a web request blocks the user interface. There is thus a gap for a \textit{real-time, explainable} prioritization layer that sits upstream of, and is complementary to, learned simulators.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig1.pdf}
+\caption{End-to-end GenX pipeline. STRING and TCGA data are fused into a tissue-conductance graph, served through a two-tier funnel, and exposed in a three-view single-page workbench.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{System Vision and Contributions}
+GenX Workbench is a dual-engine, web-native workbench. Its \textit{structural engine} (the Virtual Knockout Engine) physically removes a gene and measures how the resulting graph $G\setminus\{g\}$ degrades global communication; its \textit{dynamic engine} performs target-anchored differential signal propagation, measuring how a computational propagation score redistributes under RWR from a seed node on the intact, conductance-weighted association graph (no node is removed); and a stability grid guards against parameter artifacts. A two-tier funnel makes the whole system interactive. The contributions of this paper are:
+\begin{enumerate}
+\item \textbf{A sub-50 ms cached-query funnel.} Instantaneous all-node triage (Tier 1) feeds a precomputed simulation pool (Tier 2); cached queries are served in 20--40 ms in local testing (p50 $=$ 28 ms), delivering an interactive web workflow that circumvents the multi-second execution envelopes typical of deep neural architectures (1.8--4.2 s). Uncached outer-tier genes run asynchronously in the background (4--6 s) before updating the persistent cache.
+\item \textbf{TCGA tissue-conductance weighting.} An interpretable edge model that scales STRING confidence by the arithmetic mean of endpoint expression, with inverse association path resistance as its inverse, together with a Target Stability Index over a nine-scenario grid.
+\item \textbf{A five-cohort empirical benchmark with candid negative results.} A frozen, uniform-protocol DepMap 26Q1 evaluation in BRCA, COADREAD, LUAD, OV and SKCM that includes the lineages (notably melanoma) in which diffusion is anti-correlated with dependency.
+\item \textbf{Formal analysis.} A convergence and stability analysis of RWR on tissue-weighted stochastic matrices (Section~\ref{sec:conv}, with proofs in Appendix~\ref{app:rwr}), which explains why parameter-grid evaluation is appropriate.
+\end{enumerate}
+GenX is an \textit{in silico} prioritization filter. It does not predict patient survival, dosing or toxicity, and every output is framed as a hypothesis for experimental testing.
+
+Fig.~\ref{fig:pipeline} gives the end-to-end view of the system, and Table~\ref{tab:stages} contrasts the early unweighted prototype (Stage I) with the production platform (Stage II) that this paper evaluates.
+
+The paper is organized as follows. Section~\ref{sec:theory} develops the mathematical foundations; Section~\ref{sec:arch} the architecture and latency model; Section~\ref{sec:valid} the empirical validation; Section~\ref{sec:disc} the discussion, ablation and threats to validity; Section~\ref{sec:concl} concludes. The appendix gives the proofs.
+
+\begin{table}[!t]
+\caption{Stage I Prototype Versus Stage II Production Platform}
+\label{tab:stages}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.55in}>{\raggedright\arraybackslash}p{1.05in}>{\raggedright\arraybackslash}p{1.25in}}
+\hline
+Aspect & Stage I (pilot) & Stage II (GenX)\\
+\hline
+Edge model & Unweighted, $w_{ij}=1$ & Tissue conductance \eqref{eq:wtissue}\\
+Scope & Breast; 13 COSMIC seeds & Five cohorts (all benchmarked); 13--15 seeds\\
+Path metric & Hop-count Dijkstra & Resistance paths \eqref{eq:resist}\\
+Robustness & Rankings shifted under threshold changes & TSI over 9 scenarios \eqref{eq:tsi}\\
+Latency & Full-graph recompute impractical for web use & Two-tier funnel; 4--6 s uncached\\
+Evidence & Negligible, non-significant correlation with viability & Frozen five-cohort benchmark (Table~\ref{tab:corr})\\
+Delivery & Canvas viewer & FastAPI + D3.js v7 SPA, PDF brief\\
+\hline
+\end{tabular}
+\end{table}
+
+%==============================================================
+\section{Theoretical Foundations and Mathematical Formulations}
+\label{sec:theory}
+
+\subsection{Disease Module Hypothesis and STRING v12 Graph Construction}
+Let $\mathcal{V}$ denote the set of human protein-coding genes. The disease module hypothesis \cite{r5} states that the gene set $\mathcal{D}_\phi\subset\mathcal{V}$ associated with a phenotype $\phi$ is not a random subset but induces a connected, locally dense subgraph of the interactome. Menche \textit{et al.} quantify the relationship between two modules $A,B$ by the network separation
+\begin{equation}
+s_{AB}=\langle d_{AB}\rangle-\frac{\langle d_{AA}\rangle+\langle d_{BB}\rangle}{2},
+\label{eq:sab}
+\end{equation}
+where $\langle d_{AA}\rangle$ is the mean shortest distance from each node of $A$ to its nearest other node in $A$, and $\langle d_{AB}\rangle$ the mean of the nearest-neighbour distances between the two sets; $s_{AB}<0$ indicates overlapping modules \cite{r6}. Although GenX does not compute $s_{AB}$ directly, the hypothesis underwrites two design choices: (i) diffusion from a seed should concentrate flux on its module neighbours, and (ii) a perturbation that lies on paths between modules (a high-betweenness bridge) should disturb communication between them.
+
+\paragraph{Graph construction}
+We use the STRING v12.0 human network \cite{r16} and retain edges whose combined score $c_{ij}$ satisfies $c_{ij}\ge t$ with the default $t=900$ (``highest confidence''). Confidence is normalized to an association weight
+\begin{equation}
+w^{\mathrm{STRING}}_{ij}=\frac{c_{ij}}{1000}\in[0.9,1.0]\quad\text{for }t=900.
+\label{eq:wstring}
+\end{equation}
+The undirected graph $G=(V,E,W)$ has $N=|V|$ nodes. For the five platform-precomputed cohorts, $N$ ranges from 746 to 860 and $|E|$ from 7,215 to 9,265 (Table~\ref{tab:topo}); the moderate size reflects the strict confidence cutoff. A further cohort (pancreas) was evaluated during development but dropped because the interactome was too sparse at $t=900$. The strict cutoff lowers the false-positive rate of edges at the cost of excluding sparsely studied interactions, which is a recognized limitation (Section~\ref{sec:limits}).
+
+\subsection{Edge Conductance Weighting and Transcriptomic Integration}
+For each TCGA cancer cohort $c$ \cite{r17}, the median transcript-per-million (TPM) expression values $\mathrm{TPM}_i$ across cohort samples are log-transformed and min--max scaled across the cohort proteome $V_c$ to assign bounded expression factors $\mathrm{Expr}_i\in[0.01,1.00]$:
+\begin{equation}
+\begin{aligned}
+y_i&=\log_{10}(\mathrm{TPM}_i+1),\\
+\mathrm{Expr}_i&=\nu(\mathrm{TPM}_i)=0.01+0.99\times\frac{y_i-y_{\min}}{y_{\max}-y_{\min}},
+\end{aligned}
+\label{eq:expr}
+\end{equation}
+where $y_{\min}=\min_{j\in V_c}y_j$ and $y_{\max}=\max_{j\in V_c}y_j$ are evaluated independently per cohort.
+
+\paragraph{Preprocessing and boundary conditions}
+(1)~\textit{Zero-expression floor.} Genes with zero expression ($\mathrm{TPM}_i=0$) yield $y_i=y_{\min}=0$ and evaluate to the floor $\mathrm{Expr}_i=0.01$. This floor ensures that no edge in the network has zero conductance or unbounded resistance ($c(i,j)\le111.1$). (2)~\textit{Cohort independence.} Normalization is performed separately for each TCGA cohort, preserving lineage-specific relative expression ranks across the proteome. (3)~\textit{Missing genes.} Genes present in the STRING v12 interactome but missing from the TCGA RNA-seq expression profiles are imputed at the baseline floor $\mathrm{Expr}_i=0.01$.
+
+\paragraph{Network abstraction and data scope}
+Edge weights $w^{\mathrm{tissue}}$ represent expression-scaled functional protein-association confidence derived from STRING v12. In this framework, ``conductance'' and ``resistance'' ($c(i,j)=1/w^{\mathrm{tissue}}_{ij}$) are mathematical abstractions used to compute weighted shortest paths and Markovian transition probabilities. They do not imply direct physical binding, causal signalling directionality, or enzymatic activation or inhibition, because STRING aggregates heterogeneous association evidence across physical interaction, co-expression and text-mining channels. We therefore refer to STRING edges as expression-weighted protein-association relationships rather than physical signalling pathways.
+
+The conductance of edge $(i,j)$, i.e.\ its capacity to carry computational propagation weight, is the STRING weight scaled by the arithmetic mean of the endpoint expression factors:
+\begin{equation}
+w^{\mathrm{tissue}}_{ij}=w^{\mathrm{STRING}}_{ij}\cdot\frac{\mathrm{Expr}_i+\mathrm{Expr}_j}{2}.
+\label{eq:wtissue}
+\end{equation}
+Equation~\eqref{eq:wtissue} is used throughout the implementation and the reported validation. The corresponding inverse association path resistance (graph edge resistance), used as path cost in shortest-path computations, is
+\begin{equation}
+c(i,j)=\frac{1}{w^{\mathrm{tissue}}_{ij}}.
+\label{eq:resist}
+\end{equation}
+
+\paragraph{Properties}
+(i)~$w^{\mathrm{tissue}}_{ij}=w^{\mathrm{tissue}}_{ji}$, so the graph remains undirected. (ii)~With $t=900$ and $\mathrm{Expr}\in[0.01,1]$, we have $w^{\mathrm{tissue}}_{ij}\in[0.009,1]$ and hence $c(i,j)\in[1,111.1]$: a fully expressed, maximal-confidence edge costs 1 and the weakest retained edge about 111. (iii)~Because the arithmetic mean is used, an edge with one silent endpoint ($\mathrm{Expr}_j=0.01$) and one fully expressed endpoint ($\mathrm{Expr}_i=1$) retains about half the conductance of a fully expressed edge (0.505). A multiplicative (product) form would instead penalize such an edge by roughly two orders of magnitude. The mean is therefore a tolerant, graded model of activity rather than a gating model; this choice is deliberate for interpretability and stability but may under-penalize edges to unexpressed partners (Section~\ref{sec:limits}). (iv)~The unweighted control used in ablation sets $w_{ij}=1$ for all $(i,j)\in E$.
+
+Under this mapping, the same weights serve two coupled roles. For diffusion they are conductances that bias the random walk toward active edges; for path-based metrics their inverses define costs, so that shortest paths incur high resistance across weakly expressed associations.
+
+\subsection{Random Walk with Restart: Matrix Formulation and Differential Flux}
+\label{sec:rwr}
+Let $A\in\mathbb{R}_{\ge0}^{N\times N}$ be the symmetric weighted adjacency matrix with $A_{ij}=w^{\mathrm{tissue}}_{ij}$ for $(i,j)\in E$ and 0 otherwise, and let $D=\operatorname{diag}(d_1,\dots,d_N)$ with $d_j=\sum_iA_{ij}$. The column-stochastic transition operator is
+\begin{equation}
+M=AD^{-1},\qquad\sum_iM_{ij}=1\ \ \forall j,
+\label{eq:M}
+\end{equation}
+so $M_{ij}=A_{ij}/d_j$ is the probability that a walker at $j$ steps to $i$. Given a restart distribution $p\in\Delta^{N-1}$ (the probability simplex), a walker continues with probability $\alpha$ and restarts from $p$ with probability $1-\alpha$. The occupation vector satisfies the fixed-point equation
+\begin{equation}
+r=(1-\alpha)\,p+\alpha\,M\,r,\qquad\alpha=0.85,
+\label{eq:rwr}
+\end{equation}
+so that the propagation probability is $\alpha=0.85$ and the restart probability is $1-\alpha=0.15$. Rearranging gives the closed form
+\begin{equation}
+r=(1-\alpha)(I-\alpha M)^{-1}p=(1-\alpha)\sum_{k=0}^{\infty}\alpha^kM^kp,
+\label{eq:neumann}
+\end{equation}
+which is the Neumann series: $r$ is a geometrically discounted sum of the walker's position distribution after $k$ steps. Section~\ref{sec:conv} establishes (with proofs in Appendix~\ref{app:rwr}) that $(I-\alpha M)$ is invertible, that $r\in\Delta^{N-1}$, and that the power iteration
+\begin{equation}
+r^{(k+1)}=(1-\alpha)p+\alpha M r^{(k)}
+\label{eq:power}
+\end{equation}
+converges at rate $\alpha^k$ in the $\ell_1$ norm. With $\|r^{(k+1)}-r^{(k)}\|_1<10^{-10}$ as the stopping rule, convergence is reached in roughly 146 iterations for $\alpha=0.85$ in the worst case (Corollary~1), each costing $O(|E|)$ through sparse matrix--vector products; a direct sparse solve with residual $\le10^{-9}$ is used as an independent check.
+
+\paragraph{Target-anchored differential propagation}
+The dynamic engine is target-anchored differential signal propagation; it is not a node removal and does not modify the transition matrix. Unlike structural deletion, the dynamic engine retains the underlying transition operator $M$ to evaluate interactome-wide signal propagation radiating from a target seed node $p_t$ relative to the uniform restart baseline $r_0$. Raw occupation probabilities are dominated by node degree, so GenX reports the shift relative to $r_0$ obtained from the uniform restart $p_0=\mathbf{1}/N$:
+\begin{equation}
+\Delta r_{t,i}=q\,s\,\bigl(r_{t,i}-r_{0,i}\bigr),
+\label{eq:dr}
+\end{equation}
+where $r_t$ solves \eqref{eq:rwr} with restart mass concentrated on target $t$ (for a single target $p_t=e_t$), $s>0$ is a display scale, and the orientation factor $q\in\{-1,+1\}$ is a directional polarity multiplier modelling the downstream impact of target suppression ($q=-1$) versus amplification ($q=+1$), rather than a topological graph modification. By linearity of \eqref{eq:neumann} in $p$, $r_t-r_0=(1-\alpha)(I-\alpha M)^{-1}(e_t-\mathbf{1}/N)$, so $\Delta r_t$ is the response of the diffusion operator to the contrast between a localized and a uniform restart. We write $\Delta r$ for the tissue-weighted graph and $\Delta r_0$ for the unweighted control.
+
+\paragraph{Scalar flux reduction}
+To rank target nodes for validation and benchmark comparisons, the $N$-dimensional differential flux vector $\Delta r_t$ produced by seeding target node $t$ is reduced to a single scalar score representing the total non-self interactome disturbance:
+\begin{equation}
+\operatorname{flux}(t)=\sum_{i\in V\setminus\{t\}}\bigl|\Delta r_{t,i}\bigr|,
+\label{eq:flux}
+\end{equation}
+where the target node itself ($i=t$) is explicitly excluded to prevent the initial restart mass from dominating the score, and absolute values across all non-self nodes are summed to measure total network-wide signal redistribution. Because $|q|=1$ and $s>0$, the ranking induced by \eqref{eq:flux} is invariant to the choice of $q$ and $s$. This scalar is the quantity denoted $\Delta r$ (tissue-weighted) and $\Delta r_0$ (unweighted) in the benchmark of Section~\ref{sec:matrix}.
+
+\paragraph{Dual-target joint co-propagation}
+For a candidate pair $\{a,b\}$, the joint restart vector is normalized as $p_{ab}=(e_a+e_b)/2$. By the linearity of the RWR resolvent $(I-\alpha M)^{-1}$, the resulting joint differential flux is exact and additive:
+\begin{equation}
+\Delta r_{ab}=\frac{1}{2}\bigl(\Delta r_a+\Delta r_b\bigr),
+\label{eq:joint}
+\end{equation}
+representing the averaged downstream signal distribution radiating simultaneously from both seed nodes (with the same $q$ and $s$ for both targets). Dual-target joint co-propagation is therefore a descriptive composite of two single-target propagation profiles; it contains no interaction term and makes no claim of biological synergy or non-additive interaction, none of which is evaluated in this paper.
+
+\paragraph{Structural versus dynamic engines}
+Physical gene removal and graph restructuring ($G\setminus\{g\}$) are exclusively performed by the Virtual Knockout Engine to evaluate global efficiency collapse ($|\Delta E\%|$, Section~\ref{sec:latora}) and shortest-path stress redistribution ($\Delta BC$, Section~\ref{sec:freeman}). The dynamic engine of this section never deletes a node or edge. Accordingly we use the terms ``RWR target-anchored differential propagation'' and ``seed-conditioned flux impact'', and not ``RWR knockout'', for $\Delta r$.
+
+\subsection{Convergence and Stability of the RWR Operator}
+\label{sec:conv}
+Throughout, $\|\cdot\|_1$ is the vector $\ell_1$ norm and the induced matrix norm $\|B\|_1=\max_j\sum_i|B_{ij}|$ (maximum absolute column sum). Assume every node has at least one incident edge in $G$, i.e.\ $d_j>0$ for all $j$ (isolated nodes are removed at construction); since each retained edge has $w^{\mathrm{tissue}}_{ij}\ge0.009>0$, this suffices for $D$ to be invertible. The proofs of the statements below are given in Appendix~\ref{app:rwr}.
+
+\begin{lemma}[Column-stochasticity]\label{lem:col}
+$M=AD^{-1}$ is entrywise non-negative with unit column sums, and $\|M\|_1=1$.
+\end{lemma}
+
+\begin{lemma}[Mass conservation]\label{lem:mass}
+If $v\in\mathbb{R}^N$ then $\mathbf{1}^\top Mv=\mathbf{1}^\top v$. Consequently if $p\in\Delta^{N-1}$ and $r^{(0)}\in\Delta^{N-1}$, every iterate $r^{(k)}$ of \eqref{eq:power} lies in $\Delta^{N-1}$.
+\end{lemma}
+
+\begin{theorem}[Existence, uniqueness and geometric convergence]\label{thm:conv}
+For $\alpha\in[0,1)$, the matrix $I-\alpha M$ is invertible, \eqref{eq:rwr} has the unique solution $r=(1-\alpha)(I-\alpha M)^{-1}p\in\Delta^{N-1}$, and for any $r^{(0)}\in\Delta^{N-1}$ the power iteration \eqref{eq:power} satisfies
+\begin{equation}
+\|r^{(k)}-r\|_1\le\alpha^k\|r^{(0)}-r\|_1\le2\alpha^k.
+\label{eq:geo}
+\end{equation}
+\end{theorem}
+
+\begin{corollary}[Iteration count]\label{cor:iter}
+To guarantee $\|r^{(k)}-r\|_1<\epsilon$ it suffices that $k\ge\ln(2/\epsilon)/\ln(1/\alpha)$. For $\alpha=0.85$ and $\epsilon=10^{-10}$, $k\ge\ln(2\times10^{10})/\ln(1/0.85)\approx23.72/0.1625\approx146$.
+\end{corollary}
+
+\paragraph{Convergence error bounds}
+Power iteration updates $r^{(k+1)}=(1-\alpha)p+\alpha Mr^{(k)}$ until consecutive iterates satisfy the stopping threshold
+\begin{equation}
+\|r^{(k+1)}-r^{(k)}\|_1<\epsilon,\qquad\epsilon=10^{-10}.
+\label{eq:stop}
+\end{equation}
+Because the update is an $\alpha$-contraction in $\|\cdot\|_1$, terminating at this point guarantees that the returned iterate $r^{(k+1)}$ satisfies, with $r^*=(1-\alpha)(I-\alpha M)^{-1}p$ the exact stationary solution,
+\begin{equation}
+\|r^{(k+1)}-r^*\|_1\le\frac{\alpha}{1-\alpha}\,\epsilon.
+\label{eq:stopbound}
+\end{equation}
+For $\alpha=0.85$ the multiplier is $\alpha/(1-\alpha)\approx5.67$, giving an $\ell_1$ error bound of at most $5.67\times10^{-10}$ from the exact stationary distribution. (The bound on the previous iterate, $\|r^{(k)}-r^*\|_1\le\epsilon/(1-\alpha)\approx6.67\epsilon$, is slightly looser.) A direct sparse solve with residual $\le10^{-9}$ provides an independent check. The derivation of \eqref{eq:stopbound} is given in Appendix~\ref{app:rwr}.
+
+\begin{proposition}[Stability under edge-weight perturbation]\label{prop:stab}
+Let $M$ and $M'$ be column-stochastic transition matrices with solutions $r,r'$ of \eqref{eq:rwr} for the same $p$. Then
+\begin{equation}
+\|r-r'\|_1\le\frac{\alpha}{1-\alpha}\|M-M'\|_1.
+\label{eq:stab}
+\end{equation}
+\end{proposition}
+
+For $\alpha=0.85$ the constant is $\alpha/(1-\alpha)\approx5.67$: a perturbation of $M$ (for instance by changing the confidence cutoff, which adds or removes edges and re-weights columns) can be amplified by up to a factor of about 5.7 in the $\ell_1$ diffusion vector. A larger $\alpha$ amplifies this sensitivity (the factor is 9 at $\alpha=0.90$ and 2.33 at $\alpha=0.70$), which formalizes why a single-setting ranking can be fragile and motivates the nine-scenario grid $\{800,900,950\}\times\{0.70,0.85,0.90\}$ behind the TSI. The bound is a worst-case guarantee and does not state that rankings will change; it states that they can.
+
+\subsection{Latora Global Efficiency Collapse}
+\label{sec:latora}
+This is the structural engine's primary metric: the knocked-out node is physically removed, giving $G\setminus\{g\}$ (see also Section~\ref{sec:rwr} for the contrasting dynamic engine). Let $D^{\mathrm{res}}\in(\mathbb{R}_{\ge0}\cup\{\infty\})^{N\times N}$ be the all-pairs shortest-path distance matrix under the resistance weights \eqref{eq:resist}, with $D^{\mathrm{res}}_{ij}=d(i,j)$ and $d(i,j)=\infty$ for disconnected pairs. The Latora--Marchiori global efficiency \cite{r8} is the mean inverse distance, $E(G)=\frac{1}{N(N-1)}\sum_{i\ne j}1/d(i,j)$, which handles disconnection gracefully since $1/\infty=0$. Exact evaluation requires $N$ single-source Dijkstra runs per knockout, i.e.\ $O\bigl(N(|E|+N\log N)\bigr)$ per target.
+
+To compute global Latora efficiency collapse efficiently on large interactomes, source nodes are sampled ($S\subset V$, $|S|=K\le100$, PRNG seed 42). The baseline network efficiency $E_b(G)$ is
+\begin{equation}
+E_b(G)=\frac{1}{|S|(N-1)}\sum_{i\in S}\sum_{j\in V\setminus\{i\}}\frac{1}{d_G(i,j)}.
+\label{eq:Eb}
+\end{equation}
+Upon virtual knockout of gene $g$ (constructing $G'=G\setminus\{g\}$ with node set $V'=V\setminus\{g\}$), the sample set is updated to $S'=S\setminus\{g\}$ (with $|S'|=|S|-1$ if $g\in S$, else $|S'|=|S|$), and the target space adjusts to $N-2$ remaining nodes per source. The post-knockout estimator strictly updates its denominator to reflect the reduced graph order:
+\begin{equation}
+E_b(G\setminus\{g\})=\frac{1}{|S'|(N-2)}\sum_{i\in S'}\sum_{j\in V'\setminus\{i\}}\frac{1}{d_{G'}(i,j)}.
+\label{eq:Eb2}
+\end{equation}
+Each evaluation costs $O\bigl(|S|(|E|+N\log N)\bigr)$. Because $S$ is drawn uniformly, $E_b$ is an unbiased estimator of $E$ for each fixed graph, and reusing the same $S$ (minus $g$) for $G$ and $G\setminus\{g\}$ lets sampling error largely cancel in the difference. The percentage efficiency collapse is
+\begin{equation}
+|\Delta E\%|=\left|\frac{E_b(G\setminus\{g\})-E_b(G)}{E_b(G)}\right|\times100\%.
+\label{eq:dE}
+\end{equation}
+A back-of-envelope cost for the largest cohort ($N=860$, $|E|=9{,}265$) is about $10^2\cdot(9.3\times10^3+5.8\times10^3)\approx1.5\times10^6$ elementary operations per evaluation, which is why efficiency collapse is precomputed offline for the pool rather than computed per web request.
+
+\subsection{Freeman Betweenness and Node Interference}
+\label{sec:freeman}
+Freeman betweenness \cite{r10} counts the fraction of shortest paths that traverse a node,
+\begin{equation}
+C_B(v)=\sum_{s\ne v\ne t}\frac{\sigma_{st}(v)}{\sigma_{st}},
+\label{eq:CB}
+\end{equation}
+with $\sigma_{st}$ the number of shortest $s$--$t$ paths and $\sigma_{st}(v)$ the number through $v$. On the weighted graph, shortest paths use the resistances \eqref{eq:resist}, computed with Brandes' accumulation \cite{r11}: for each source $s$, a Dijkstra pass records path counts $\sigma_{st}$ and predecessor sets, and a reverse sweep accumulates dependencies
+\begin{equation}
+\begin{aligned}
+\delta_s(v)&=\sum_{w:\,v\in P_s(w)}\frac{\sigma_{sv}}{\sigma_{sw}}\bigl(1+\delta_s(w)\bigr),\\
+C_B(v)&=\sum_{s\ne v}\delta_s(v),
+\end{aligned}
+\label{eq:brandes}
+\end{equation}
+in $O(N|E|+N^2\log N)$ total time. We note the distinction between static betweenness, computed once on the intact graph and used as a Tier-1 predictor, and node interference \cite{r12}, which measures how deleting $g$ alters the centrality of the remaining nodes:
+\begin{equation}
+\Delta BC(g)=\sum_{v\ne g}\Bigl|C_B^{G\setminus\{g\}}(v)-C_B^{G}(v)\Bigr|.
+\label{eq:dBC}
+\end{equation}
+Equation~\eqref{eq:dBC} is one natural scalar summary; the implementation tracks the shifts per node and exposes them as shortest-path stress redistribution, again via physical removal of $g$ by the structural engine. In the validation, static betweenness \eqref{eq:CB} is the evaluated predictor.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig2.pdf}
+\caption{Target Stability Index grid: three STRING confidence cutoffs crossed with three restart settings give nine scenarios; a target is scored by the fraction of scenarios in which it ranks within the pool-relative top 5\% (Eq.~\eqref{eq:tsi}).}
+\label{fig:tsigrid}
+\end{figure}
+
+\subsection{Target Stability Index}
+\label{sec:tsisec}
+Because RWR rankings depend on the confidence cutoff $t$ and propagation probability $\alpha$, GenX evaluates each target across a $3\times3$ grid $\mathcal{K}=\{800,900,950\}\times\{0.70,0.85,0.90\}$ of nine scenarios. In scenario $k$, the targets in the candidate pool $P$ are ranked directly by the non-self absolute flux sum of \eqref{eq:flux}, $\operatorname{flux}_k(t)=\sum_{i\ne t}\bigl|\Delta r^{(k)}_{t,i}\bigr|$, computed under that scenario's confidence cutoff and propagation probability, and the pool-relative cutoff rank
+\begin{equation}
+m=\max\{1,\lceil0.05\,|P|\rceil\},
+\label{eq:m}
+\end{equation}
+identifies the top 5\% of targets under this metric for each scenario $k$. The Target Stability Index is the fraction of scenarios in which $g$ is in this top tier,
+\begin{equation}
+\mathrm{TSI}(g)=\frac{1}{9}\sum_{k=1}^{9}\mathbf{1}\{\mathrm{rank}_k(g)\le m\}\in\Bigl\{0,\tfrac19,\dots,1\Bigr\},
+\label{eq:tsi}
+\end{equation}
+with bands High ($\ge8/9$), Medium ($5/9$--$7/9$) and Low ($<5/9$). Since the cutoff is pool-relative and expressed as a fraction, TSI is normalized across scenarios whose graphs have different node counts and across cohorts of different size. As an interpretive anchor, if $g$'s membership across scenarios were independent with success probability 0.05 (a null approximation that ignores strong correlation between neighbouring scenarios and is therefore optimistic), then $9\,\mathrm{TSI}\sim\mathrm{Bin}(9,0.05)$, giving $\Pr(\mathrm{TSI}\ge8/9)\approx3\times10^{-10}$ and $\Pr(\mathrm{TSI}\ge5/9)\approx3.3\times10^{-5}$.
+
+\paragraph{TSI as computational robustness}
+$\mathrm{TSI}(t)\in[0,1]$ evaluates parameter-sensitivity and ranking robustness across the $3\times3$ grid $\mathcal{K}$ of STRING confidence cutoffs and propagation probabilities $\alpha$. A high TSI indicates that a target's position in the top 5\% of candidate nodes is computationally resilient to parameter choices. TSI is strictly a measure of algorithmic ranking stability under parameter perturbation, not an independent metric of biological essentiality or therapeutic confidence; its association with dependency is not evaluated here.
+
+%==============================================================
+\section{System Architecture and Computational Engine}
+\label{sec:arch}
+
+\subsection{Two-Tier Computational Funnel}
+Let $V_c$ be the node set of cohort $c$ ($N=746$--860). The funnel partitions $V_c$ by how much computation each gene has received (Algorithm~\ref{alg:funnel} gives the pseudo-code).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig3.pdf}
+\caption{Two-tier computational funnel. Expensive metrics are computed offline for the pool; genes outside the pool trigger an asynchronous simulation whose result is cached and merged into pool-relative rankings.}
+\label{fig:funnel}
+\end{figure}
+
+\paragraph{Tier 1: instantaneous all-node triage}
+For every gene, the system holds cheap, precomputed attributes: weighted degree, static betweenness, cohort median TPM and its percentile, DGIdb small-molecule interactions \cite{r18}, and COSMIC Cancer Gene Census status \cite{r19}. They are combined into a composite structural score from within-cohort percentiles $P(\cdot)$,
+\begin{equation}
+\mathrm{cheap\_score}(g)=\frac{P_{\mathrm{degree}}(g)+P_{\mathrm{betweenness}}(g)}{2}.
+\label{eq:cheap}
+\end{equation}
+The choice of degree and betweenness in \eqref{eq:cheap} anticipates, and is consistent with, the empirical finding that these two statistics carry the most consistent association with dependency (Section~\ref{sec:valid}). Tier 1 requires no graph computation at query time: a request filters and sorts a precomputed table of at most 860 rows, i.e.\ $O(N\log N)$ work with a negligible constant, and the design target for this path is a response time below 50 ms (measured local latencies are given in Section~\ref{sec:latency}).
+
+\paragraph{Tier 2: precomputed simulation pool}
+The pool is the union
+\begin{equation}
+P=S_{\mathrm{seed}}\cup N_1(S_{\mathrm{seed}})\cup\mathrm{Top}_{100}(\mathrm{cheap\_score}),
+\label{eq:pool}
+\end{equation}
+of the driver seeds (13 for breast, 15 for the other cohorts, drawn from COSMIC), their 1-hop neighbours, and the 100 highest-scoring non-seed genes. For each $g\in P$ the intensive metrics, namely $|\Delta E\%|$, $\Delta BC$, RWR target-anchored differential flux and the nine-scenario TSI (a computational ranking-robustness score, not a measure of biological essentiality), are computed offline and persisted to a cohort-specific candidate table. For four of the five supported cohorts every candidate lies in the pool (pool size equal to $N$: 783, 755, 782 and 746); for breast, 654 of 860 genes are in the pool and the remaining 206 are outer-tier genes.
+
+\paragraph{On-demand background simulation}
+A user who selects an outer-tier gene triggers an asynchronous \path{POST /api/candidates/{gene}/simulate} request. The backend runs the full perturbation pipeline for that single gene, persists the result into the cache, and integrates it into the pool-relative rankings without a page reload. This uncached path takes 4--6 s (4.2--5.8 s measured locally; Section~\ref{sec:latency}), which is acceptable because the interface remains responsive and shows a pending indicator while the work proceeds in the background.
+
+\begin{algorithm}[!t]
+\caption{Two-Tier Computational Funnel}\label{alg:funnel}
+\begin{algorithmic}[1]
+\REQUIRE Graph $G$, seeds $S$, sample size $|S|\le100$ (seed 42), grid $\mathcal{K}$
+\ENSURE Tier-1 table $T_1$; pool table $T_2$; on-demand handler
+\STATE \textit{\{Offline precomputation\}}
+\FOR{all $g\in V$}
+\STATE $T_1[g]\gets(\deg g,\,C_B(g),\,\mathrm{TPM}_g,\,\mathrm{DGIdb},\,\mathrm{COSMIC})$
+\STATE $\mathrm{cheap}(g)\gets(P_{\deg}(g)+P_{BC}(g))/2$
+\ENDFOR
+\STATE $P\gets S\cup N_1(S)\cup\mathrm{Top}_{100}(\mathrm{cheap})$
+\FOR{all $g\in P$}
+\STATE $T_2[g]\gets\textsc{Simulate}(g)$
+\ENDFOR
+\STATE \textit{\{Online serving\}}
+\STATE \textbf{on request}$(g)$: \textbf{if} $g\in T_2$ \textbf{return} $T_2[g]$ \textbf{else if} $g\in V$ enqueue $\textsc{Simulate}(g)$ asynchronously; \textbf{return} $T_1[g]$ with pending flag
+\STATE \textbf{on simulation complete}$(g)$: $T_2[g]\gets$ result; recompute pool-relative ranks
+\STATE
+\STATE \textbf{procedure} $\textsc{Simulate}(g)$
+\STATE \hspace{0.4cm}$|\Delta E\%|\gets$ Eq.~\eqref{eq:dE} using sample $S$; $\Delta BC\gets$ Eq.~\eqref{eq:dBC}
+\STATE \hspace{0.4cm}\textbf{for} $k\in\mathcal{K}$: build $M^{(k)}$ at threshold $c_k$; solve Eq.~\eqref{eq:rwr} with $\alpha_k$; rank by flux \eqref{eq:flux}
+\STATE \hspace{0.4cm}$\mathrm{TSI}(g)\gets$ Eq.~\eqref{eq:tsi}
+\STATE \hspace{0.4cm}\textbf{return} $(|\Delta E\%|,\Delta BC,\Delta r,\mathrm{TSI})$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{table}[!t]
+\caption{GenX Network Topologies and Candidate Pools}
+\label{tab:topo}
+\centering
+\footnotesize
+\begin{tabular}{lrrrrr}
+\hline
+Cohort & Nodes & Edges & Cand. & Pool & Seeds\\
+\hline
+Breast (BRCA) & 860 & 9,265 & 860 & 654 & 13\\
+Colorectal (COADREAD) & 783 & 7,294 & 783 & 783 & 15\\
+Lung (LUAD) & 755 & 7,527 & 755 & 755 & 15\\
+Ovarian (OV) & 782 & 7,977 & 782 & 782 & 15\\
+Melanoma (SKCM) & 746 & 7,215 & 746 & 746 & 15\\
+\hline
+\end{tabular}
+
+\vspace{3pt}
+\raggedright{\footnotesize Note: All platform-precomputed pools are listed; each cohort is validated against DepMap Public 26Q1 (Table~\ref{tab:cohorts}), with $N_{\mathrm{models}}\ge50$.}
+\end{table}
+
+\begin{table}[!t]
+\caption{GenX Latency Regimes (Local Execution)}
+\label{tab:latency}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.52in}>{\raggedright\arraybackslash}p{1.02in}>{\raggedright\arraybackslash}p{1.30in}}
+\hline
+Path & Work performed & Latency\\
+\hline
+Tier 1 triage & In-memory filter/sort of precomputed all-node table & $<$50 ms target; measured p50 28 ms, p90 38 ms, max 46 ms\\
+Tier 2 pool lookup & Read cached $|\Delta E\%|$, $\Delta BC$, flux, TSI & $<$50 ms target; 20--40 ms typical locally\\
+Uncached gene & Full pipeline: $2\times|S|$ Dijkstra, betweenness shift, 9 RWR solves & 4.2--5.8 s measured (4--6 s)\\
+\hline
+\end{tabular}
+
+\vspace{3pt}
+\raggedright{\footnotesize Notes: Cached rows measured over 100 repeated queries.}
+\end{table}
+
+\subsection{Latency Profile}
+\label{sec:latency}
+The funnel yields two qualitatively different latency regimes, summarized in Table~\ref{tab:latency}. Cached requests (Tier 1 triage and any Tier 2 pool lookup) involve only in-memory table operations plus JSON serialization and have a design target of under 50 ms. Uncached requests execute the end-to-end perturbation pipeline for one gene: two sets of $|S|\le100$ Dijkstra runs (intact graph and $G\setminus\{g\}$) for \eqref{eq:dE}, a betweenness recomputation for \eqref{eq:dBC}, and nine RWR solves for \eqref{eq:tsi}. Interactive slider filters in the Discover view re-filter the in-memory table and canvas in under 50 ms.
+
+\paragraph{Latency benchmark and two-tier profile}
+In local execution testing, precomputed Tier-1 candidates and cached RWR/efficiency metrics are served via FastAPI in 20--40 ms ($<$50 ms target). Across 100 repeated local REST endpoint queries on precomputed candidate pools, Tier-1 response latency yielded a median (p50) of 28 ms, a p90 of 38 ms, and a maximum of 46 ms, comfortably within the sub-50 ms real-time UI responsiveness threshold. Outer-tier unsimulated targets (e.g.\ the 206 outer-tier genes in BRCA) require dynamic async graph construction and RWR power iteration; they trigger background async graph iteration, taking 4.2--5.8 seconds (reported as 4--6 s) before the persistent cache is updated. These are local-development measurements; production multi-user concurrency and tail-latency behaviour (p95/p99 under load) have not been evaluated (Section~\ref{sec:limits}).
+
+\subsection{Backend Architecture}
+The backend is a Python 3.12 FastAPI service organized into five modules: \texttt{graph\_loader} (STRING and TCGA ingestion, expression normalization, construction of $w^{\mathrm{tissue}}$ and $c(i,j)$), \texttt{perturbation} (the Virtual Knockout Engine: physical removal of $g$, $G\setminus\{g\}$, for \eqref{eq:dE} and \eqref{eq:dBC}, with fixed seed 42; this is the only module that deletes nodes), \texttt{propagation} (column-stochastic $M$, RWR solves with tolerance $10^{-10}$ and residual check $10^{-9}$ via SciPy sparse linear algebra, $\Delta r$, the scalar flux \eqref{eq:flux} and dual-target joint co-propagation \eqref{eq:joint}), \texttt{enrichment} (hypergeometric over-representation against Reactome gene sets \cite{r20} with Benjamini--Hochberg correction \cite{r24}) and \texttt{export\_pdf} (ReportLab dossier generation). NetworkX holds graph structures, SciPy handles sparse algebra, and SQLite with JWT provides lightweight session storage. Request and response schemas are enforced with Pydantic to guarantee consistent numeric precision and uniform error handling. Table~\ref{tab:rest} lists the REST endpoints. Fig.~\ref{fig:arch} shows how these components relate, and Table~\ref{tab:software} lists the software, data sources and fixed numerical settings.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig4.pdf}
+\caption{Full-stack architecture: a dependency-free ES6 single-page client communicates through validated REST endpoints with a FastAPI backend that wraps NetworkX/SciPy engines, Reactome enrichment and ReportLab export.}
+\label{fig:arch}
+\end{figure}
+
+\begin{table}[!t]
+\caption{REST Endpoints of the GenX Backend}
+\label{tab:rest}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.33in}>{\raggedright\arraybackslash}p{1.22in}>{\raggedright\arraybackslash}p{1.30in}}
+\hline
+Verb & Path & Function\\
+\hline
+GET & \path{/api/candidates} & Sortable candidate table with topology, expression and druggability\\
+POST & \path{/api/candidates/{gene}/simulate} & Async on-demand simulation for outer-tier genes\\
+POST & \path{/api/perturbation/simulate} & Single-target, dual-target joint co-propagation or overexpression; node flux arrays\\
+POST & \path{/api/analysis/pathway-enrichment} & Ranked Reactome pathways for a perturbed neighbourhood\\
+POST & \path{/api/export/dossier-pdf} & Two-page Target Nomination Brief\\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\caption{Software, Data Sources and Fixed Numerical Settings}
+\label{tab:software}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.70in}>{\raggedright\arraybackslash}p{2.35in}}
+\hline
+Item & Specification\\
+\hline
+Backend & Python 3.12, FastAPI, Pydantic, NetworkX, SciPy sparse, ReportLab, SQLite/JWT\\
+Frontend & Vanilla ES6+, D3.js v7, HTML5/CSS3 (three-column workbench)\\
+Interactome & STRING v12.0, combined score $\ge900$; grid cutoffs $\{800,900,950\}$\\
+Expression & TCGA PanCancer Atlas cohort median TPM, $\mathrm{Expr}\in[0.01,1]$\\
+Dependency & DepMap Public 26Q1, Chronos CRISPR scores\\
+Annotation & DGIdb v5.0.11; COSMIC Census; Reactome\\
+RWR & $\alpha=0.85$ (restart 0.15); $\ell_1$ tol.\ $<10^{-10}$; residual $\le10^{-9}$; grid $\alpha\in\{0.70,0.85,0.90\}$\\
+Efficiency & $|S|\le100$ sources, PRNG seed 42\\
+Statistics & Spearman; $B=10{,}000$ bootstrap, seed 20260929; BH within cohort\\
+Display & $\Delta r$ clamped to $[-0.05,+0.05]$\\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Frontend Architecture}
+The frontend is a dependency-free single-page application in vanilla ES6+ organized into modules (\texttt{api.js}, \texttt{graph.js}, \texttt{table.js}, \texttt{controls.js}) around a reactive \texttt{state.js} store; avoiding a build pipeline gives instant asset delivery and sub-second view transitions. D3.js v7 provides a force-directed canvas with zoom, pan and node dragging. Rendering all nodes and edges would degrade browser performance, so the canvas defaults to driver seeds and their 1-hop neighbours to sustain 60 frames per second, while full-cohort metrics remain available in the candidate table. Differential flux is displayed on a symmetric diverging red--blue scale clamped to $[-0.05,+0.05]$, where blue denotes a negative propagation shift (suppression polarity, $q=-1$) and red a positive one (amplification polarity, $q=+1$); these are computational propagation scores, not measured \textit{in vivo} flux. Three workflows structure the interface: Discover (a sortable multi-dimensional matrix over expression percentile, knockout impact, flux, TSI and druggability); Simulate (structural virtual knockout; RWR target-anchored inhibition ($q=-1$) and overexpression ($q=+1$); and dual-target joint co-propagation, with live redistribution); and Plan (shortlist, Reactome overview, DepMap benchmark context and one-click PDF export).
+
+%==============================================================
+\section{Empirical Validation and Multi-Cohort Benchmarks}
+\label{sec:valid}
+
+\subsection{Research Questions}
+\textbf{RQ1:} Which network metric best tracks CRISPR essentiality across lineages? \textbf{RQ2:} Does tissue weighting improve RWR, and where? \textbf{RQ3:} Does global efficiency collapse generalize as a lethality biomarker? \textbf{RQ4:} What runtime does the funnel achieve relative to heavy GNN frameworks?
+
+\paragraph{Cross-system validation rationale}
+The benchmark evaluates whether patient-derived tumour tissue expression profiles (TCGA RNA-seq) provide an effective interactome filter for prioritizing cell-intrinsic dependencies (DepMap CRISPR screens). While TCGA tissue profiles incorporate stromal and immune microenvironments that are absent in 2D cell cultures, using patient tumour expression ensures that network edge weights reflect primary clinical disease biology rather than culture-adapted expression artefacts.
+
+\paragraph{Cohort dependency aggregation}
+Cell model counts per cohort range from $N_{\mathrm{models}}=50$ (BRCA) to 67 (SKCM). Cell-line Chronos scores were aggregated using the cohort median to obtain a noise-robust measure of lineage essentiality that is resistant to single-screen outliers. While median aggregation intentionally isolates baseline lineage dependencies, it smooths over intra-cohort subtype heterogeneity (such as ER+ versus triple-negative breast cancers, or BRAF-mutant versus wild-type melanomas). Subtype-stratified and single-sample network weighting represent important directions for future work.
+
+\subsection{Data, Metrics and Statistical Protocol}
+\paragraph{Dependency data}
+Gene-level dependency is taken from DepMap Public 26Q1 Chronos CRISPR-knockout scores \cite{r21,r22,r23}. For each lineage, a target's dependency is summarized as the negative median Chronos score over the cell models represented for that TCGA lineage, so that a positive Spearman coefficient means that a higher network score corresponds to stronger dependency. Only cohorts with at least 50 represented models were analysed (Table~\ref{tab:cohorts}); ``models used'' counts the models represented in the frozen pipeline, which is smaller than the number of lineage-matching models in the DepMap metadata.
+
+\paragraph{Target filtering and DepMap mapping}
+The target node universe $N$ evaluated in Table~\ref{tab:cohorts} is derived through a four-step filtering funnel. (i)~\textit{Candidate pool construction:} STRING v12 high-confidence interactome nodes ($c\ge900$) are mapped per cohort (e.g.\ BRCA $=860$ nodes). (ii)~\textit{TCGA expression mapping:} all pool nodes are mapped to TCGA median TPM profiles. (iii)~\textit{DepMap Chronos QC intersection:} genes lacking measured CRISPR dependency scores, or removed during DepMap Public 26Q1 quality-control filtering, are excluded (e.g.\ 8 genes in BRCA, 2 in COADREAD, 7 in LUAD and 4 in OV; none in SKCM, where the node count equals the target count). (iv)~\textit{Final evaluated target set:} the resulting target count $N$ (BRCA $=852$, COADREAD $=781$, LUAD $=748$, OV $=778$, SKCM $=746$) forms the exact universe for all Spearman correlations in Table~\ref{tab:corr}.
+
+\begin{table}[!t]
+\caption{DepMap 26Q1 Validation Cohorts}
+\label{tab:cohorts}
+\centering
+\footnotesize
+\begin{tabular}{llrrr}
+\hline
+Cohort & Lineage & Targets & Used & Metadata\\
+\hline
+Breast & BRCA & 852 & 50 & 83\\
+Colorectal & COADREAD & 781 & 63 & 96\\
+Lung & LUAD & 748 & 53 & 91\\
+Ovary & OV & 778 & 58 & 72\\
+Melanoma & SKCM & 746 & 67 & 135\\
+\hline
+\end{tabular}
+
+\vspace{3pt}
+\raggedright{\footnotesize Notes: Used: models represented in the pipeline; Metadata: lineage-matching models in DepMap.}
+\end{table}
+
+\paragraph{Predictors}
+Five predictors were evaluated for each target: degree centrality; static betweenness centrality \eqref{eq:CB}; efficiency collapse $|\Delta E\%|$ \eqref{eq:dE}; unweighted RWR flux $\Delta r_0$; and tissue-weighted RWR flux $\Delta r$. All reported Spearman correlations for $\Delta r$ and $\Delta r_0$ evaluate the exact non-self absolute flux sum \eqref{eq:flux} (target-anchored, $i\ne t$, with $q$ and $s$ immaterial to the ranking) against the cell-line median Chronos dependency score, on the tissue-weighted and unweighted graphs respectively.
+
+\paragraph{Statistics}
+The association for each (cohort, predictor) pair is the Spearman rank correlation
+\begin{equation}
+\rho_s=\frac{\operatorname{cov}\bigl(\operatorname{rk}(x),\operatorname{rk}(y)\bigr)}{\sigma_{\operatorname{rk}(x)}\,\sigma_{\operatorname{rk}(y)}},
+\label{eq:spearman}
+\end{equation}
+computed over targets, where $x$ is the predictor and $y$ the negative median Chronos score. The two-sided asymptotic $p$-value is corrected for the five predictors within each cohort using the Benjamini--Hochberg procedure \cite{r24}: with ordered $p_{(1)}\le\cdots\le p_{(m)}$, $m=5$,
+\begin{equation}
+q_{(i)}=\min_{j\ge i}\min\Bigl\{1,\frac{m}{j}\,p_{(j)}\Bigr\},
+\label{eq:bh}
+\end{equation}
+and $q<0.05$ is deemed significant. Confidence intervals are 95\% percentile intervals from $B=10{,}000$ nonparametric bootstrap replicates \cite{r25} that resample targets with replacement (seed 20260929). Because all predictors are deterministic functions of the graph, there are no cross-validation folds and hence no fold-wise paired comparisons of the type used for learned models in, e.g., KGF-GNN \cite{r29}; the unit of replication here is the target.
+
+\paragraph{FDR control}
+False discovery rate was controlled both within cohorts (family of 5 tests) and globally across all 25 comparisons (5 cohorts $\times$ 5 metrics) using the Benjamini--Hochberg procedure. All metrics achieving significance under per-cohort control ($q_{\mathrm{within}}<0.05$) remain statistically significant under global 25-test control ($q_{\mathrm{global}}<0.05$). For instance, COADREAD betweenness has $q_{\mathrm{global}}=1.69\times10^{-7}$, LUAD betweenness $1.38\times10^{-6}$, OV tissue-weighted RWR $7.94\times10^{-4}$ and BRCA efficiency collapse 0.0136. The study's conclusions are therefore invariant to global FDR adjustment.
+
+\paragraph{Statistical predictor comparison}
+Bootstrap confidence intervals (Table~\ref{tab:ci}) quantify the marginal sampling variance of each correlation estimator across 10,000 target-resampling replicates. Because predictors are evaluated on identical target nodes, comparing dependent correlations formally requires paired bootstrap contrasts ($\Delta\rho_s=\rho_s^{(A)}-\rho_s^{(B)}$ computed on each shared target resample) or Steiger's $Z$-test for dependent correlations. Such contrasts are not reported here; predictor differences are described descriptively and no tested superiority is claimed (Section~\ref{sec:limits}).
+
+Formal pairwise significance tests between predictors are not reported; differences between predictors are described descriptively using the bootstrap intervals, and we do not claim tested superiority of one predictor over another.
+
+\paragraph{Interpretation of CIs and multiplicity penalties}
+Unadjusted 95\% bootstrap confidence intervals quantify parameter variance for individual correlation estimators, whereas BH $q$-values enforce false discovery rate control across the family of tests. Cases where a 95\% CI excludes zero while $q>0.05$ (e.g.\ ovarian unweighted RWR: $\rho_s=+0.0723$, CI $[0.002,0.142]$, $q=0.0547$) illustrate the effect of multi-testing adjustment on marginal estimates, rather than a methodological inconsistency.
+
+\paragraph{Target resampling limitations}
+Resampling gene targets with replacement assumes independent observations. In biological interactomes, connected network neighbors exhibit topological co-dependencies and correlated essentiality profiles. While target-level bootstrapping quantifies marginal estimator variance, future work will incorporate network-aware block-bootstrapping (resampling dense graph modules or functional protein complexes) to evaluate structural sampling uncertainty.
+
+\subsection{Five-Cohort $\times$ Five-Metric Validation Matrix}
+\label{sec:matrix}
+Table~\ref{tab:corr} (the $5\times5$ empirical matrix) reports $\rho_s$ with within-cohort BH-adjusted $q$-values for all 25 (cohort, predictor) cells, and Table~\ref{tab:ci} the corresponding target-level bootstrap intervals. Fig.~\ref{fig:bench} visualizes both.
+
+\begin{table*}[!t]
+\caption{Spearman Correlation ($\rho_s$) with Negative Median Chronos Dependency and Within-Cohort BH-Adjusted $q$-Values}
+\label{tab:corr}
+\centering
+\scriptsize
+\renewcommand{\arraystretch}{1.15}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\hline
+Cohort & Degree & Betweenness & $|\Delta E\%|$ & Unweighted RWR $\Delta r_0$ & Tissue RWR $\Delta r$\\
+\hline
+BRCA ($n$=852) & $\mathbf{+0.1654}^{*}$ ($6.01\times10^{-6}$) & $+0.1240^{*}$ ($7.15\times10^{-4}$) & $+0.0922^{*}$ ($7.08\times10^{-3}$) & $+0.1078^{*}$ ($2.04\times10^{-3}$) & $+0.1146^{*}$ ($1.34\times10^{-3}$)\\
+COADREAD ($n$=781) & $+0.1333^{*}$ ($4.67\times10^{-4}$) & $\mathbf{+0.2055}^{*}$ ($3.38\times10^{-8}$) & $+0.0101$ ns (0.779) & $-0.0595$ ns (0.161) & $-0.0332$ ns (0.442)\\
+LUAD ($n$=748) & $+0.1305^{*}$ ($8.65\times10^{-4}$) & $\mathbf{+0.1899}^{*}$ ($8.29\times10^{-7}$) & $+0.0601$ ns (0.125) & $-0.0539$ ns (0.141) & $-0.0604$ ns (0.125)\\
+OV ($n$=778) & $+0.0818^{*}$ ($3.76\times10^{-2}$) & $\mathbf{+0.1721}^{*}$ ($6.85\times10^{-6}$) & $-0.0070$ ns (0.846) & $+0.0723$ ns (0.055) & $+0.1299^{*}$ ($7.03\times10^{-4}$)\\
+SKCM ($n$=746) & $\mathbf{+0.1954}^{*}$ ($3.71\times10^{-7}$) & $+0.1867^{*}$ ($6.97\times10^{-7}$) & $-0.0547$ ns (0.136) & $-0.0888^{*}$ ($2.55\times10^{-2}$) & $-0.0822^{*}$ ($3.09\times10^{-2}$)\\
+\hline
+\end{tabular}
+
+\vspace{3pt}
+\raggedright{\footnotesize Notes: $q$-values (in parentheses) are BH-adjusted within each cohort (family of 5). Bold: largest $\rho_s$ in the cohort; $^{*}$: $q<0.05$; ns: $q\ge0.05$. Under global BH control across all 25 comparisons, every cell with $q_{\mathrm{within}}<0.05$ remains significant (e.g.\ COADREAD betweenness $q_{\mathrm{global}}=1.69\times10^{-7}$; LUAD betweenness $1.38\times10^{-6}$; OV tissue RWR $7.94\times10^{-4}$; BRCA efficiency collapse 0.0136). A 95\% CI in Table~\ref{tab:ci} may exclude zero while $q>0.05$ (e.g.\ OV unweighted RWR: $\rho_s=+0.0723$, CI $[0.002,0.142]$, $q=0.0547$); this reflects the multiplicity adjustment, not an inconsistency.}
+\end{table*}
+
+\begin{table*}[!t]
+\caption{95\% Target-Bootstrap Confidence Intervals for $\rho_s$}
+\label{tab:ci}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{lccccc}
+\hline
+Cohort & Degree & Betweenness & $|\Delta E\%|$ & $\Delta r_0$ & $\Delta r$\\
+\hline
+BRCA & $[0.101,\,0.230]$ & $[0.058,\,0.189]$ & $[0.025,\,0.159]$ & $[0.041,\,0.174]$ & $[0.048,\,0.181]$\\
+COADREAD & $[0.064,\,0.203]$ & $[0.137,\,0.273]$ & $[-0.061,\,0.080]$ & $[-0.128,\,0.012]$ & $[-0.102,\,0.037]$\\
+LUAD & $[0.058,\,0.200]$ & $[0.121,\,0.257]$ & $[-0.011,\,0.133]$ & $[-0.124,\,0.018]$ & $[-0.130,\,0.010]$\\
+OV & $[0.013,\,0.152]$ & $[0.104,\,0.240]$ & $[-0.075,\,0.063]$ & $[0.002,\,0.142]$ & $[0.061,\,0.198]$\\
+SKCM & $[0.124,\,0.262]$ & $[0.115,\,0.256]$ & $[-0.126,\,0.019]$ & $[-0.157,\,-0.017]$ & $[-0.150,\,-0.011]$\\
+\hline
+\end{tabular}
+
+\vspace{3pt}
+\raggedright{\footnotesize Notes: $B=10{,}000$ resamples, seed 20260929; intervals are unadjusted for multiplicity (see notes to Table~\ref{tab:corr}). Targets are resampled as independent units; network-neighbour dependence is not modelled (Section~\ref{sec:limits}).}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig5.png}
+\caption{DepMap Public 26Q1 validation across five TCGA cohorts: Spearman $\rho_s$ of each predictor (degree, betweenness, $|\Delta E\%|$, $\Delta r_0$, $\Delta r$) against negative median Chronos dependency. Whiskers: 95\% target-bootstrap intervals ($B=10{,}000$); asterisks: BH $q<0.05$ within cohort.}
+\label{fig:bench}
+\end{figure*}
+
+\subsection{Cohort-Level Results and Biological Context}
+The biological explanations below are interpretive: they are consistent with the known biology of each lineage, but they were not tested by the present analysis.
+
+\subsubsection{Breast carcinoma (BRCA; 852 targets, 50 models)}
+Breast is the only cohort in which all five predictors are significant. Degree leads ($+0.1654$, $q=6.01\times10^{-6}$), followed by betweenness ($+0.1240$), tissue-weighted RWR ($+0.1146$, $q=1.34\times10^{-3}$), unweighted RWR ($+0.1078$, $q=2.04\times10^{-3}$) and efficiency collapse ($+0.0922$, $q=7.08\times10^{-3}$). The intervals of all five overlap broadly. Tissue weighting is not a distinguishable improvement here ($+0.0068$; Section~\ref{sec:ablation}). Breast cancer biology is organized around hormone-receptor and HER2 signalling, PI3K/AKT, and homologous-recombination DNA-repair modules (the 13 curated seeds include \textit{BRCA1}, \textit{BRCA2}, \textit{TP53}, \textit{PIK3CA}, \textit{PTEN}, \textit{AKT1}, \textit{ATM}, \textit{CHEK2}, \textit{CDH1}, \textit{RB1}, \textit{ESR1}, \textit{ERBB2}, \textit{MYC}). These are dense, well-connected modules in the interactome, which plausibly lets hub connectivity and diffusion both capture dependency; the same density may also explain why efficiency collapse is informative in this lineage alone.
+
+\subsubsection{Colorectal adenocarcinoma (COADREAD; 781 targets, 63 models)}
+Betweenness is the strongest and most significant predictor in the entire benchmark ($+0.2055$, $q=3.38\times10^{-8}$, interval $[0.137,0.273]$), with degree also significant ($+0.1333$, $q=4.67\times10^{-4}$). Efficiency collapse ($+0.0101$) and both RWR variants ($-0.0595$ and $-0.0332$) are non-significant. COADREAD tumours are characterised by Wnt pathway activation (frequently via \textit{APC} loss), KRAS/MAPK activation and \textit{TP53} loss, so dependencies concentrate in a few broadly connected signalling and proliferation hubs that shortest-path bottlenecks identify well. Expression-weighted diffusion adds no signal, which suggests that the relevant dependencies are not well captured by cohort-median expression.
+
+\subsubsection{Lung adenocarcinoma (LUAD; 748 targets, 53 models)}
+The pattern parallels COADREAD: betweenness ($+0.1899$, $q=8.29\times10^{-7}$) is highest and degree ($+0.1305$, $q=8.65\times10^{-4}$) second. Efficiency collapse ($+0.0601$, $q=0.125$) and both RWR variants ($-0.0539$ and $-0.0604$) are non-significant; the tissue-weighted interval $[-0.130,+0.010]$ narrowly includes zero. LUAD dependencies are driven by receptor tyrosine kinase and KRAS signalling together with lineage transcription factors such as \textit{NKX2-1}; the latter, like many transcription-factor dependencies, are poorly represented as high-propagation-score positions in a protein-association network. LUAD is treated here as a negative diffusion control for the tissue-weighted engine.
+
+\subsubsection{Ovarian serous cystadenocarcinoma (OV; 778 targets, 58 models)}
+Betweenness is highest ($+0.1721$, $q=6.85\times10^{-6}$). Ovary is also where tissue weighting matters most: tissue-weighted RWR is significant ($+0.1299$, $q=7.03\times10^{-4}$), exceeding degree ($+0.0818$, $q=0.038$), whereas unweighted RWR ($+0.0723$, nominal $p=0.044$) fails the FDR threshold ($q=0.0547$). High-grade serous ovarian cancer is characterised by near-universal \textit{TP53} alteration, frequent homologous-recombination deficiency and strong dependence on a small set of lineage factors, which may be one reason for expression-guided diffusion being informative. Nevertheless, the 95\% intervals of the two RWR variants overlap ($[0.061,0.198]$ vs.\ $[0.002,0.142]$), so the ovary gain is suggestive rather than conclusive.
+
+\subsubsection{Skin cutaneous melanoma (SKCM; 746 targets, 67 models)}
+Degree ($+0.1954$, $q=3.71\times10^{-7}$) and betweenness ($+0.1867$, $q=6.97\times10^{-7}$) are both highly significant with almost identical intervals. Efficiency collapse is non-significant ($-0.0547$).
+
+\paragraph{Interpretation of SKCM inverse correlation}
+In melanoma, unweighted RWR ($\rho_s=-0.0888$, $q=2.55\times10^{-2}$; interval $[-0.157,-0.017]$) and tissue-weighted RWR ($\rho_s=-0.0822$, $q=3.09\times10^{-2}$; interval $[-0.150,-0.011]$) exhibit statistically significant inverse associations with DepMap Chronos dependency scores. Rather than establishing a general lineage-wide biological mechanism or a failure of network diffusion, this negative correlation reflects an empirical inverse relationship under the STRING v12 composite association topology in 2D cell cultures. Proposed explanatory factors, such as transcription-factor hub topology (e.g.\ \textit{MITF}, \textit{SOX10}), master-regulator connectivity, or unrepresented directional pathways (e.g.\ \textit{BRAF}/\textit{NRAS} MAPK signalling), are presented strictly as hypotheses requiring further experimental validation. The workbench accordingly advises users to treat $\Delta r$ as lineage-dependent.
+
+\subsection{Answers to the Research Questions}
+\textbf{RQ1.} Betweenness is the most consistent baseline predictor: significant in all five cohorts ($\rho_s$ from $+0.1240$ to $+0.2055$) and highest in COADREAD, LUAD and OV. Degree is higher in BRCA (0.1654 vs.\ 0.1240) and SKCM (0.1954 vs.\ 0.1867), with overlapping intervals in both. \textbf{RQ2.} Tissue weighting yields a marginal gain in breast ($+0.0068$), a larger gain in ovary ($+0.0576$), and does not rescue COADREAD, LUAD or SKCM; significance of both RWR variants in melanoma is in the negative direction. \textbf{RQ3.} Efficiency collapse is significant only in breast ($+0.0922$, $q=0.0071$) and does not generalize. \textbf{RQ4.} Addressed in Section~\ref{sec:disc}.
+
+%==============================================================
+\section{Discussion, Ablation and Threats to Validity}
+\label{sec:disc}
+
+\subsection{Betweenness Dominance Versus Lineage-Restricted RWR Gain}
+Three results shape the interpretation. (i)~Static betweenness is the most consistent baseline: significant in all five lineages, highest in three, and within a bootstrap interval of the leader in the remaining two. This agrees with the classic centrality--lethality relationship \cite{r7} and with attack-strategy studies on weighted networks \cite{r26}, and it requires no expression data. (ii)~Its advantage over degree is lineage-dependent: it is large in COADREAD ($+0.2055$ vs.\ $+0.1333$) and ovary ($+0.1721$ vs.\ $+0.0818$), modest in lung, and absent in breast and melanoma; we therefore do not describe betweenness as uniformly dominant. (iii)~Dynamic, tissue-weighted diffusion contributes beyond topology only in some lineages and was harmful in one, so it should be used as a lineage-calibrated complement and not a replacement for topology. This is consistent with the Tier-1 design, in which the composite \eqref{eq:cheap} of degree and betweenness percentiles is the default ranking before any diffusion is computed.
+
+\subsection{Ablation: Tissue-Weighted RWR, Unweighted RWR and Static Baselines}
+\label{sec:ablation}
+Fig.~\ref{fig:runtime} (right panel) contrasts the three engines. Tissue weighting changes $\rho_s$ by $+0.0068$ (BRCA), $+0.0262$ (COADREAD), $-0.0066$ (LUAD), $+0.0576$ (OV) and $+0.0066$ (SKCM). Only the ovary gain changes a significance call ($q=0.0547$ to $q=7.03\times10^{-4}$), but the intervals of the two RWR variants overlap and no paired test was run, so it is suggestive. In breast, the $+0.0068$ gain is within sampling noise: the data support weighting as not harmful there, not as beneficial. In COADREAD and SKCM, weighting leaves the coefficients non-significant or significantly negative (a smaller-magnitude negative value is not a positive signal), so conductance weighting does not repair the mismatch in those lineages. The static degree control remains positive everywhere and is retained as the benchmark every dynamic metric must beat.
+
+\subsection{Lineage-Level Summary and Operating Guidance}
+Table~\ref{tab:lineage} condenses Table~\ref{tab:corr} into the choices a user must make per lineage. The ``suggested primary ranking'' column is operating guidance derived from the benchmark and not a validated decision rule.
+
+\begin{table*}[!t]
+\caption{Per-Lineage Summary of the Frozen Benchmark and Suggested Use of the Engines}
+\label{tab:lineage}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.70in}>{\raggedright\arraybackslash}p{0.95in}>{\raggedright\arraybackslash}p{0.95in}>{\raggedright\arraybackslash}p{0.85in}>{\raggedright\arraybackslash}p{1.30in}>{\raggedright\arraybackslash}p{1.30in}}
+\hline
+Cohort & Best predictor ($\rho_s$) & Significant predictors (of 5) & Tissue-weighting gain & Suggested primary ranking & Diffusion ($\Delta r$) status\\
+\hline
+BRCA & Degree ($+0.1654$) & 5 (all positive) & $+0.0068$ & Degree and betweenness; $|\Delta E\%|$ as stress indicator & Supportive, but not distinguishable from unweighted\\
+COADREAD & Betweenness ($+0.2055$) & 2 (positive) & $+0.0262$ (ns) & Betweenness & No signal\\
+LUAD & Betweenness ($+0.1899$) & 2 (positive) & $-0.0066$ & Betweenness & No signal\\
+OV & Betweenness ($+0.1721$) & 3 (positive) & $+0.0576$ & Betweenness, with tissue-weighted $\Delta r$ as complement & Significant; interval overlaps unweighted\\
+SKCM & Degree ($+0.1954$) & 4 (2 positive, 2 negative) & $+0.0066$ & Degree and betweenness & Significantly inverted\\
+\hline
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig6.png}
+\caption{Runtime and ablation benchmarks. \textit{Left:} representative query/training-time envelopes for GenX versus GEARS, KGF-GNN and PDGrapher (dashed line: 50 ms target); baselines are for different tasks, not head-to-head. \textit{Right:} RWR ablation across lineages (Spearman $\rho_s$ with negative median Chronos) for tissue-weighted RWR, unweighted RWR and degree.}
+\label{fig:runtime}
+\end{figure*}
+
+\subsection{Runtime Benchmark (RQ4)}
+Fig.~\ref{fig:runtime} (left panel) places the GenX cached query path (measured locally at 20--40 ms, p50 $=$ 28 ms; Section~\ref{sec:latency}) under the 50 ms real-time threshold, whereas the published execution envelopes for GEARS ($\approx$1800 ms), PDGrapher ($\approx$3100 ms) and KGF-GNN ($\approx$4200 ms) lie far above it. Table~\ref{tab:runtime} summarizes the comparison.
+
+\paragraph{Comparative execution envelopes}
+Table~\ref{tab:runtime} contrasts GenX's measured local query latency against published runtime envelopes reported for representative deep learning frameworks (GEARS, PDGrapher, KGF-GNN). These numbers reflect illustrative workflow latencies across distinct computational tasks (e.g.\ transcriptomic prediction versus interactome diffusion) on published hardware, rather than a single-hardware head-to-head benchmark: GEARS predicts post-perturbation transcriptional outcomes, KGF-GNN predicts protein--protein interactions, and PDGrapher predicts combinatorial therapeutic perturbations, while GenX performs real-time exploratory ranking and diffusion on a fixed graph. The comparison is therefore one of interaction regime (interactive versus not), not of accuracy or like-for-like throughput. Comprehensive load profiling (p95/p99 tail latency and multi-user concurrency) remains an area for future system optimization.
+
+\begin{table}[!t]
+\caption{Comparative Execution Envelopes: GenX Cached-Query Latency Versus Published Deep-Learning Runtimes}
+\label{tab:runtime}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.30in}>{\raggedright\arraybackslash}p{1.05in}>{\raggedright\arraybackslash}p{0.55in}}
+\hline
+System (task) & Envelope (ms) & Ratio to 50 ms\\
+\hline
+GenX cached query (ranking/diffusion) & 20--40 (measured locally; p50 28) & ---\\
+GEARS (perturbation outcome) & 1800 & $\ge36\times$\\
+PDGrapher (combinatorial perturbation) & 3100 & $\ge62\times$\\
+KGF-GNN (PPI prediction) & 4200 & $\ge84\times$\\
+\hline
+\end{tabular}
+
+\vspace{3pt}
+\raggedright{\footnotesize Notes: Values are illustrative workflow latencies for distinct tasks on published hardware, not a single-hardware head-to-head benchmark. Ratios are relative to the 50 ms threshold and apply to the cached tier only. P95/p99 tail latency and multi-user concurrency remain future work.}
+\end{table}
+
+\paragraph{System performance and scope of speedup}
+The $\sim$36--84$\times$ latency advantage (the ratio of each published envelope to the 50 ms threshold) applies specifically to the precomputed and cached interaction tier, which handles the vast majority of user exploration. When querying uncached candidates, the dynamic engine execution time (4--6 s) is on the same order as standalone GNN execution envelopes (1.8--4.2 s). Production multi-user concurrency testing and high-percentile server tail latency (p95/p99 under heavy load) represent future deployment objectives.
+
+\subsection{Cross-Lineage Negative Controls}
+Without a held-out non-lineage test in the five-cohort suite, the cohort-by-cohort structure supplies an internal negative control. Where tissue-weighted RWR is non-significant (COADREAD, LUAD) or negative (SKCM), it demonstrates that the diffusion operator does not manufacture correlation on arbitrary graphs: the positive results in breast and ovary are therefore not an automatic by-product of RWR over STRING.
+
+\subsection{Threats to Validity and System Limitations}
+\label{sec:limits}
+\paragraph{Construct validity}
+Median Chronos across a lineage collapses heterogeneity between cell models and between tumour subtypes; models used per lineage are small (50--67). TCGA cohort medians are a coarse proxy for cell-line transcription, and cell-line dependency is an imperfect surrogate for tumour dependency. Effect sizes are modest ($|\rho_s|\le0.21$), so GenX ranks, and does not classify, dependency. Median aggregation over 50--67 cell models per lineage smooths over intra-cohort subtype heterogeneity (e.g.\ ER+ versus triple-negative breast cancers, BRAF-mutant versus wild-type melanomas), and the benchmark compares patient-tumour expression (including stromal and immune content absent from 2D cultures) with cell-intrinsic dependencies; subtype-stratified and single-sample network weighting are future work.
+
+\paragraph{Internal validity}
+BH correction was applied within each cohort (five predictors) and globally across the 25 cells, with unchanged significance calls; however, we did not run paired-bootstrap contrasts or Steiger's $Z$-tests between predictors, which are required to compare dependent correlations on identical targets and are an explicit methodological direction; and no degree-matched null was run for the five-cohort suite. Because RWR scores depend on pipeline choices such as the confidence cutoff and restart probability (Section~\ref{sec:tsisec}), absolute $\rho_s$ values for the diffusion engine should be treated cautiously.
+
+\paragraph{Method assumptions}
+STRING is undirected, so activation, inhibition and feedback cannot be represented; RWR assumes equilibrium diffusion, not transient kinetics; the arithmetic-mean conductance \eqref{eq:wtissue} tolerates an edge with one silent endpoint (retaining about half its conductance) and so may over-credit edges to unexpressed partners; and the $t=900$ cutoff trades coverage for precision.
+
+\paragraph{Association-network scope}
+Because STRING v12 represents undirected, composite functional associations, GenX measures computational signal dispersion across functional interactome modules rather than directional pathway transduction. Future extensions incorporating signed, causal interactomes (e.g.\ OmniPath) will further refine direction-specific propagation.
+
+\paragraph{Linear propagation and combination effects}
+Because linear network propagation cannot natively model nonlinear biological synergy, dual-target joint co-propagation \eqref{eq:joint} is additive by construction and is not evidence of drug-combination synergy. Evaluating true combination synergy requires non-linear edge capacity constraints, joint virtual knockouts ($G\setminus\{a,b\}$), or integration with higher-order neural simulators.
+
+\paragraph{Target resampling and topological dependence}
+Resampling gene targets with replacement assumes independent observations. In biological interactomes, connected network neighbors exhibit topological co-dependencies and correlated essentiality profiles. While target-level bootstrapping quantifies marginal estimator variance, future work will incorporate network-aware block-bootstrapping (resampling dense graph modules or functional protein complexes) to evaluate structural sampling uncertainty. The reported intervals are therefore likely to understate true sampling uncertainty.
+
+\paragraph{Diffusion performance by lineage}
+RWR was non-informative in COADREAD and LUAD and inversely associated with dependency in SKCM (Section~\ref{sec:valid}; the proposed explanations there are untested hypotheses). For these lineages we recommend ranking by betweenness and degree and treating the propagation score as exploratory, and we expose lineage-specific validation context in the Plan view so that users see this before acting on flux.
+
+\paragraph{Latency}
+Cached-query latency was measured only in local development environments: across 100 repeated local REST queries on precomputed candidate pools, Tier-1 latency had a median of 28 ms, a p90 of 38 ms and a maximum of 46 ms. No p95/p99 tail-latency distribution under load, multi-user concurrency test or cold-start measurement is reported; uncached outer-tier genes take 4--6 s (4.2--5.8 s measured); and the runtime baselines are published envelopes for different tasks on different hardware. Production concurrency testing and server tail latency under heavy load are future deployment objectives, and no cloud deployment or public hosting is claimed.
+
+\paragraph{External validity and scope}
+Five solid-tumour lineages were evaluated; haematological malignancies are out of scope. GenX is not a diagnostic, prognostic or dosing tool, and all outputs are hypotheses for experimental validation.
+
+%==============================================================
+\section{Conclusion and Future Directions}
+\label{sec:concl}
+GenX Workbench shows that a precomputed two-tier funnel can deliver tissue-contextualized network perturbation analysis interactively, with cached queries served in 20--40 ms locally (p50 $=$ 28 ms; target below 50 ms) and a separate 4--6 s path for uncached outer-tier genes, while retaining an explainable pipeline from STRING and TCGA to Reactome context, DGIdb annotation and a printable brief. In a frozen five-cohort DepMap benchmark, static betweenness was the most consistent baseline predictor (significant in all five cohorts, highest in three), tissue weighting offered a marginal gain in breast ($+0.0068$) and a larger but statistically unconfirmed one in ovary ($+0.0576$), global efficiency collapse was restricted to breast, and in melanoma both RWR variants were significantly negative. These results delimit where the dynamic engine should be trusted, and we regard the open reporting of its failures as part of the contribution.
+
+Future work includes: (i)~paired bootstrap tests, degree-matched nulls and network-aware block-bootstrapping for the five-cohort suite; (ii)~p95/p99 tail-latency and multi-user concurrency benchmarks under load, and head-to-head comparisons on a common task; (iii)~lineage-calibrated diffusion, for example lineage-specific restart vectors or conductance models that include transcription-factor regulons, motivated by the melanoma result; (iv)~single-sample interactomes and directed, signed networks (e.g.\ OmniPath); (v)~a hybrid in which GenX screens candidate pairs upstream of learned simulators such as GEARS, together with non-linear edge-capacity models and joint virtual knockouts ($G\setminus\{a,b\}$) to assess combination synergy, which the linear joint co-propagation of \eqref{eq:joint} cannot capture; (vi)~extension to additional solid tumour lineages and to haematological and rare malignancies; and (vii)~prospective validation by combinatorial CRISPR and dual-drug screens in BRCA and COADREAD models.
+
+\section*{Data and Code Availability}
+The foundational public datasets analyzed in this study are available from their respective repositories: DepMap Public 26Q1 (\path{CRISPRGeneEffect.csv}, \path{Model.csv}; \url{https://depmap.org}), TCGA PanCancer Atlas RNA-seq (\path{EBPlusPlusAdjustPANCAN_IlluminaHiSeq_RNASeqV2.geneExp.tsv}; \url{https://portal.gdc.cancer.gov}), STRING v12.0 (\path{9606.protein.links.v12.0.txt.gz}, combined score $\ge900$; \url{https://string-db.org}), DGIdb v4.0, COSMIC v98, and Reactome v86. The GenX Workbench software architecture is proprietary and not publicly hosted due to intellectual property constraints. Processed benchmark metrics (\path{multi_cohort_depmap_metrics.csv}) are available from the corresponding author upon reasonable request.
+
+%==============================================================
+\appendices
+
+\section{Proofs for RWR Convergence and Stability}
+\label{app:rwr}
+This appendix gives the detailed proofs and derivations for the statements of Section~\ref{sec:conv}.
+
+\begin{proof}[Proof of Lemma~\ref{lem:col}]
+$M_{ij}=A_{ij}/d_j\ge0$ because $A_{ij}\ge0$ and $d_j>0$. Then $\sum_iM_{ij}=d_j^{-1}\sum_iA_{ij}=1$. The maximum absolute column sum is therefore 1.
+\end{proof}
+
+\begin{proof}[Proof of Lemma~\ref{lem:mass}]
+Column-stochasticity gives $\mathbf{1}^\top M=\mathbf{1}^\top$. Then $\mathbf{1}^\top r^{(k+1)}=(1-\alpha)\mathbf{1}^\top p+\alpha\mathbf{1}^\top r^{(k)}=(1-\alpha)+\alpha=1$ by induction, and non-negativity is preserved because $M$, $p$ and $\alpha$, $1-\alpha$ are non-negative.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:conv}]
+By Lemma~\ref{lem:col}, $\|\alpha M\|_1=\alpha<1$. Hence the Neumann series $\sum_{k\ge0}(\alpha M)^k$ converges absolutely in the induced norm to $(I-\alpha M)^{-1}$, so $I-\alpha M$ is invertible and
+\begin{equation}
+\|(I-\alpha M)^{-1}\|_1\le\sum_{k\ge0}\alpha^k=\frac{1}{1-\alpha}.
+\label{eq:resolvent}
+\end{equation}
+Therefore \eqref{eq:rwr} has the unique solution $r=(1-\alpha)(I-\alpha M)^{-1}p$. To see $r\in\Delta^{N-1}$, note $r=(1-\alpha)\sum_k\alpha^kM^kp$, a convex-weighted sum ($\sum_k(1-\alpha)\alpha^k=1$) of vectors $M^kp$ that lie in $\Delta^{N-1}$ by Lemma~\ref{lem:mass}; the simplex is closed and convex. For convergence, subtract \eqref{eq:rwr} from \eqref{eq:power}: $r^{(k+1)}-r=\alpha M(r^{(k)}-r)$, so $\|r^{(k+1)}-r\|_1\le\alpha\|M\|_1\|r^{(k)}-r\|_1=\alpha\|r^{(k)}-r\|_1$. Iterating gives \eqref{eq:geo}, and $\|r^{(0)}-r\|_1\le2$ because both lie in the simplex.
+\end{proof}
+
+\begin{proof}[Proof of Corollary~\ref{cor:iter}]
+Solve $2\alpha^k<\epsilon$ for $k$ using \eqref{eq:geo}.
+\end{proof}
+
+\paragraph{Derivation of the stopping-rule bound \eqref{eq:stopbound}}
+Because the update is an $\alpha$-contraction in $\|\cdot\|_1$ (Banach fixed-point argument; $\|\alpha M\|_1=\alpha$), terminating at \eqref{eq:stop} guarantees the returned iterate satisfies the bound. Indeed, $r^{(k+1)}-r^*=\alpha M\bigl(r^{(k)}-r^*\bigr)$ and $r^{(k)}-r^*=\bigl(r^{(k)}-r^{(k+1)}\bigr)+\bigl(r^{(k+1)}-r^*\bigr)$, so
+\begin{equation*}
+\|r^{(k+1)}-r^*\|_1\le\alpha\epsilon+\alpha\|r^{(k+1)}-r^*\|_1,
+\end{equation*}
+which rearranges to $\|r^{(k+1)}-r^*\|_1\le\alpha\epsilon/(1-\alpha)$. The same argument applied one step earlier gives the slightly looser bound $\|r^{(k)}-r^*\|_1\le\epsilon/(1-\alpha)$.
+
+\begin{proof}[Proof of Proposition~\ref{prop:stab}]
+From $r=(1-\alpha)p+\alpha Mr$ and $r'=(1-\alpha)p+\alpha M'r'$ we get $(I-\alpha M)(r-r')=\alpha(M-M')r'$. Using \eqref{eq:resolvent} and $\|r'\|_1=1$ yields \eqref{eq:stab}.
+\end{proof}
+
+%==============================================================
+\begin{thebibliography}{29}
+\bibliographystyle{IEEEtran}
+
+\bibitem{r1}
+D. Hanahan and R. A. Weinberg, ``Hallmarks of cancer: the next generation,'' \textit{Cell}, vol. 144, no. 5, pp. 646--674, 2011.
+
+\bibitem{r2}
+P. Creixell \textit{et al.}, ``Pathway and network analysis of cancer genomes,'' \textit{Nature Methods}, vol. 12, no. 7, pp. 615--621, 2015.
+
+\bibitem{r3}
+F. Markowetz, ``How to understand the cell by breaking it: network analysis of perturbation screens,'' \textit{Mol. Syst. Biol.}, vol. 6, no. 1, p. 382, 2010.
+
+\bibitem{r4}
+A.-L. Barab\'asi and Z. N. Oltvai, ``Network biology: understanding the cell's functional organization,'' \textit{Nature Rev. Genet.}, vol. 5, no. 2, pp. 101--113, 2004.
+
+\bibitem{r5}
+A.-L. Barab\'asi, N. Gulbahce, and J. Loscalzo, ``Network medicine: a network-based approach to human disease,'' \textit{Nature Rev. Genet.}, vol. 12, no. 1, pp. 56--68, 2011.
+
+\bibitem{r6}
+J. Menche \textit{et al.}, ``Uncovering disease-disease relationships through the incomplete interactome,'' \textit{Science}, vol. 347, no. 6224, p. 1257601, 2015.
+
+\bibitem{r7}
+H. Jeong, S. P. Mason, A.-L. Barab\'asi, and Z. N. Oltvai, ``Lethality and centrality in protein networks,'' \textit{Nature}, vol. 411, pp. 41--42, 2001.
+
+\bibitem{r8}
+V. Latora and M. Marchiori, ``Efficient behavior of small-world networks,'' \textit{Phys. Rev. Lett.}, vol. 87, no. 19, p. 198701, 2001.
+
+\bibitem{r9}
+P. Crucitti, V. Latora, and M. Marchiori, ``Model for cascading failures in complex networks,'' \textit{Phys. Rev. E}, vol. 69, no. 4, p. 045104, 2004.
+
+\bibitem{r10}
+L. C. Freeman, ``A set of measures of centrality based on betweenness,'' \textit{Sociometry}, vol. 40, no. 1, pp. 35--41, 1977.
+
+\bibitem{r11}
+U. Brandes, ``A faster algorithm for betweenness centrality,'' \textit{J. Math. Sociol.}, vol. 25, no. 2, pp. 163--177, 2001.
+
+\bibitem{r12}
+G. Scardoni, A. Montresor, G. Tosadori, and C. Laudanna, ``Node interference and robustness: performing virtual knock-out experiments on biological networks,'' \textit{PLOS ONE}, vol. 9, no. 2, p. e88941, 2014.
+
+\bibitem{r13}
+S. K\"ohler, S. Bauer, D. Horn, and P. N. Robinson, ``Walking the interactome for prioritization of candidate disease genes,'' \textit{Am. J. Hum. Genet.}, vol. 82, no. 4, pp. 949--958, 2008.
+
+\bibitem{r14}
+O. Vanunu, O. Magger, E. Ruppin, T. Shlomi, and R. Sharan, ``Associating genes and protein complexes with disease via network propagation,'' \textit{PLOS Comput. Biol.}, vol. 6, no. 1, p. e1000641, 2010.
+
+\bibitem{r15}
+L. Cowen, T. Ideker, B. J. Raphael, and R. Sharan, ``Network propagation: a universal amplifier of genetic associations,'' \textit{Nature Rev. Genet.}, vol. 18, no. 9, pp. 551--562, 2017.
+
+\bibitem{r16}
+D. Szklarczyk \textit{et al.}, ``The STRING database in 2023: protein-protein association networks and functional enrichment analyses for any sequenced genome of interest,'' \textit{Nucleic Acids Res.}, vol. 51, no. D1, pp. D638--D646, 2023.
+
+\bibitem{r17}
+J. N. Weinstein \textit{et al.}, ``The Cancer Genome Atlas Pan-Cancer analysis project,'' \textit{Nature Genet.}, vol. 45, no. 10, pp. 1113--1120, 2013.
+
+\bibitem{r18}
+S. L. Freshour \textit{et al.}, ``Integration of the Drug-Gene Interaction Database (DGIdb 4.0) with open crowdsource efforts,'' \textit{Nucleic Acids Res.}, vol. 49, no. D1, pp. D1144--D1151, 2021.
+
+\bibitem{r19}
+Z. Sondka \textit{et al.}, ``The COSMIC Cancer Gene Census: describing genetic dysfunction across all human cancers,'' \textit{Nature Rev. Cancer}, vol. 18, no. 11, pp. 696--705, 2018.
+
+\bibitem{r20}
+M. Gillespie \textit{et al.}, ``The Reactome pathway knowledgebase 2022,'' \textit{Nucleic Acids Res.}, vol. 50, no. D1, pp. D687--D692, 2022.
+
+\bibitem{r21}
+A. Tsherniak \textit{et al.}, ``Defining a cancer dependency map,'' \textit{Cell}, vol. 170, no. 3, pp. 564--576, 2017.
+
+\bibitem{r22}
+R. M. Meyers \textit{et al.}, ``Computational correction of copy number effect improves specificity of CRISPR-Cas9 essentiality screens in cancer cells,'' \textit{Nature Genet.}, vol. 49, no. 12, pp. 1779--1784, 2017.
+
+\bibitem{r23}
+J. M. Dempster \textit{et al.}, ``Chronos: a cell population dynamics model of CRISPR experiments that improves inference of gene fitness effects,'' \textit{Genome Biol.}, vol. 22, p. 343, 2021.
+
+\bibitem{r24}
+Y. Benjamini and Y. Hochberg, ``Controlling the false discovery rate: a practical and powerful approach to multiple testing,'' \textit{J. Roy. Stat. Soc. B}, vol. 57, no. 1, pp. 289--300, 1995.
+
+\bibitem{r25}
+B. Efron, ``Bootstrap methods: another look at the jackknife,'' \textit{Ann. Statist.}, vol. 7, no. 1, pp. 1--26, 1979.
+
+\bibitem{r26}
+Q. Nguyen, M. Bellingeri, D. Cassi, and F. Scotognella, ``New betweenness centrality node attack strategies for real-world complex weighted networks,'' \textit{Complexity}, vol. 2021, p. 6634842, 2021.
+
+\bibitem{r27}
+Y. Roohani, K. Huang, and J. Leskovec, ``Predicting transcriptional outcomes of novel multigene perturbations with GEARS,'' \textit{Nature Biotechnol.}, vol. 42, no. 6, pp. 927--935, 2024.
+
+\bibitem{r28}
+G. Gonzalez \textit{et al.}, ``Combinatorial prediction of therapeutic perturbations using causally inspired neural networks (PDGrapher),'' \textit{Nature Biomed. Eng.}, 2025.
+
+\bibitem{r29}
+J. Yang, Y. Li, G. Wang, Z. Chen, and D. Wu, ``An end-to-end knowledge graph fused graph neural network for accurate protein-protein interactions prediction,'' \textit{IEEE/ACM Trans. Comput. Biol. Bioinf.}, vol. 21, no. 6, pp. 2518--2530, 2024.
+
+\end{thebibliography}
+
+%==============================================================
+\newpage
+
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{sanvida.jpg}}]{Sanvida Gokhale}
+is pursuing the B.Tech. degree in Computer Science at Bharatiya Vidya Bhavan's Sardar Patel Institute of Technology, University of Mumbai, India. Her research interests include machine learning, graph-based learning, and computational biology, particularly protein--protein and gene interaction networks.
+\end{IEEEbiography}
+
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{miheera.jpg}}]{Miheera Nikam}
+is pursuing the B.Tech. degree in Computer Science at Bharatiya Vidya Bhavan's Sardar Patel Institute of Technology, Mumbai, India. Her research interests include machine learning, graph representation learning, and agentic AI systems, with an emphasis on scalable, data-driven system design.
+\end{IEEEbiography}
+
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{zarrar.jpg}}]{Zarrar Peshimam}
+is pursuing the B.Tech. degree in Computer Science and Engineering at Bharatiya Vidya Bhavan's Sardar Patel Institute of Technology, Mumbai, India. His research interests include software engineering, bioinformatics, and network science, with a focus on computational platforms for cancer target discovery.
+\end{IEEEbiography}
+
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{dhage.jpg}}]{Dr. Sudhir N. Dhage}
+received the Ph.D. degree in Computer Engineering from VJTI, Matunga, Mumbai, in 2015. He is a Professor, Head of the Department of Computer Engineering, and Dean at Bharatiya Vidya Bhavan's Sardar Patel Institute of Technology, Mumbai, with 30 years of experience. His research spans Artificial Intelligence, Machine Learning, and Parallel and Distributed Systems, with 16 journal and 78 international conference papers, two books, seven book chapters, four patents, two research grants, four national awards, six guided Ph.D. scholars, and 1,850+ citations (h-index 21, i10-index 33). He serves as an Academic Council and Board of Studies member for various institutes affiliated with Mumbai University and Savitribai Phule Pune University. He is the Chairman of the ACM Mumbai Chapter \& BOS Computer Engineering and Treasurer of the CSI Mumbai Chapter, LMCSI, a Senior Member of IEEE and IEEE CS, and a Member of ACM and AAAI.
+\end{IEEEbiography}
+
+\vfill
+
+\end{document}

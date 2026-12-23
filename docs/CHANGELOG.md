@@ -1,5 +1,9 @@
 # GenX graph cleaning and single-graph migration
 
+## 2026-11-26 — Five-cohort DepMap benchmark
+
+Added a five-cohort DepMap Public 26Q1 comparison and refreshed current result summaries and UI labels from its CSV/JSON artifacts. The high-power cohorts are breast, colorectal, lung, ovary, and SKCM melanoma; SKCM contributes 67 represented models after filtering three graph nodes without TCGA expression. Degree is strongest in breast and melanoma; betweenness is strongest in colorectal, lung, and ovary. The earlier prostate-inclusive run is retained only in historical artifacts.
+
 ## 2026-10-21
 
 GenX now uses one breast-cancer graph built from genes with raw TCGA BRCA

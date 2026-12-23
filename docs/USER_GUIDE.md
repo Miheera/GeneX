@@ -4,7 +4,7 @@
 
 GenX is an exploratory cancer gene-network workbench. It helps users inspect a fixed gene-association graph, compare virtual perturbation scenarios, and prioritize hypotheses for follow-up. Its scores are computational network quantities. They are not measured perturbation responses, clinical predictions, treatment recommendations, or proof that a drug will work.
 
-> **Current data scope:** the repository currently ships and serves a breast-cancer-focused graph (860 genes and 9,265 STRING v12 associations at the configured confidence cutoff). The cancer selector includes future-scope options, but the other cancer datasets are not configured in this checkout. Selecting one may show a dataset-scope/API error. The matrix is currently **100% observed expression**; there is no imputed coverage in the shipped candidate table. The interface's fixed coverage label reflects this current dataset.
+> **Current data scope:** the validation contract supports breast, colorectal, lung, ovary, and skin melanoma. The configured SKCM graph contains 750 expressed nodes and 6,083 t900 STRING edges; 67 matching DepMap models contribute Chronos rows. Expression and interaction coverage are cohort-specific; the workbench does not impute missing expression or Chronos values.
 
 ## Contents
 
@@ -20,6 +20,10 @@ GenX is an exploratory cancer gene-network workbench. It helps users inspect a f
 ---
 
 ## Module 0 — Start here
+
+### Start the local app on Windows
+
+From the repository root, follow the install and launch steps in the [README](../README.md#run-genx). The `run_genx.ps1` launcher starts the backend and opens the workbench in your browser. It uses the repository's `.venv` interpreter when that environment exists; activating a different environment in the terminal does not change which interpreter the launcher selects.
 
 ### What GenX is for
 
@@ -135,9 +139,9 @@ The page sections are:
 
 ### DepMap validation panel
 
-The panel serves a frozen retrospective comparison between GenX target-level scores and DepMap dependency. It includes a primary correlation, confidence interval, degree baseline, target count, sensitivity analyses, and a scatterplot. The bundled cohort is breast-focused and is not a prospective patient cohort. A statistically nonzero association is not evidence of causality or individual predictive performance; a nonsignificant association means that this metric did not show detectable ranking association under that analysis and sample.
+The panel serves a retrospective comparison between five configured cancer graphs and DepMap Public 26Q1 dependency. It follows the selected cancer cohort and shows the primary efficiency-collapse scatterplot plus per-metric correlations, confidence intervals, p-values, and within-cohort FDR q-values. These are gene-level cohort associations, not prospective patient predictions.
 
-Current repository summaries report 846 eligible gene targets, with 50 breast cancer models represented in the gene-effect matrix (83 were metadata-eligible). The primary tissue-weighted RWR flux association is positive in this frozen cohort; the structural efficiency association is not statistically significant after the documented correction. Read the panel's provenance and the linked validation summary for exact metric names and intervals. Results can change only when the frozen artifacts or analysis are deliberately regenerated.
+The benchmark represents 50 breast, 63 colorectal, 53 lung, 58 ovary, and 67 melanoma models. The UI badge and metric table update when the cancer selector changes. Exact values for every metric are in the linked CSV/JSON artifacts.
 
 ### Shortlist workflow
 

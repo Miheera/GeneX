@@ -1,0 +1,125 @@
+{
+  "source": "validation\\results\\multi_cohort_depmap_metrics.json",
+  "tests": [
+    {
+      "cohort": "breast",
+      "test": "Wilcoxon signed-rank",
+      "contrast": "Tissue-weighted RWR flux vs Betweenness centrality",
+      "n": 852,
+      "statistic": 0.0,
+      "p_value": 4.5663922455939884e-141
+    },
+    {
+      "cohort": "breast",
+      "test": "Wilcoxon signed-rank",
+      "contrast": "Tissue-weighted RWR flux vs Degree centrality",
+      "n": 852,
+      "statistic": 0.0,
+      "p_value": 4.5663922455939884e-141
+    },
+    {
+      "cohort": "breast",
+      "test": "Friedman rank",
+      "contrast": "Tissue RWR vs betweenness vs degree",
+      "n": 852,
+      "statistic": 1704.0,
+      "p_value": 0.0
+    },
+    {
+      "cohort": "colorectal",
+      "test": "Wilcoxon signed-rank",
+      "contrast": "Tissue-weighted RWR flux vs Betweenness centrality",
+      "n": 781,
+      "statistic": 0.0,
+      "p_value": 1.744560572424572e-129
+    },
+    {
+      "cohort": "colorectal",
+      "test": "Wilcoxon signed-rank",
+      "contrast": "Tissue-weighted RWR flux vs Degree centrality",
+      "n": 781,
+      "statistic": 0.0,
+      "p_value": 1.744560572424572e-129
+    },
+    {
+      "cohort": "colorectal",
+      "test": "Friedman rank",
+      "contrast": "Tissue RWR vs betweenness vs degree",
+      "n": 781,
+      "statistic": 1562.0,
+      "p_value": 0.0
+    },
+    {
+      "cohort": "lung",
+      "test": "Wilcoxon signed-rank",
+      "contrast": "Tissue-weighted RWR flux vs Betweenness centrality",
+      "n": 748,
+      "statistic": 0.0,
+      "p_value": 4.219966573054504e-124
+    },
+    {
+      "cohort": "lung",
+      "test": "Wilcoxon signed-rank",
+      "contrast": "Tissue-weighted RWR flux vs Degree centrality",
+      "n": 748,
+      "statistic": 0.0,
+      "p_value": 4.219966573054504e-124
+    },
+    {
+      "cohort": "lung",
+      "test": "Friedman rank",
+      "contrast": "Tissue RWR vs betweenness vs degree",
+      "n": 748,
+      "statistic": 1494.002673796791,
+      "p_value": 0.0
+    },
+    {
+      "cohort": "ovary",
+      "test": "Wilcoxon signed-rank",
+      "contrast": "Tissue-weighted RWR flux vs Betweenness centrality",
+      "n": 778,
+      "statistic": 0.0,
+      "p_value": 5.384773065439236e-129
+    },
+    {
+      "cohort": "ovary",
+      "test": "Wilcoxon signed-rank",
+      "contrast": "Tissue-weighted RWR flux vs Degree centrality",
+      "n": 778,
+      "statistic": 0.0,
+      "p_value": 5.384773065439236e-129
+    },
+    {
+      "cohort": "ovary",
+      "test": "Friedman rank",
+      "contrast": "Tissue RWR vs betweenness vs degree",
+      "n": 778,
+      "statistic": 1556.0,
+      "p_value": 0.0
+    },
+    {
+      "cohort": "melanoma",
+      "test": "Wilcoxon signed-rank",
+      "contrast": "Tissue-weighted RWR flux vs Betweenness centrality",
+      "n": 746,
+      "statistic": 0.0,
+      "p_value": 8.947886097182289e-124
+    },
+    {
+      "cohort": "melanoma",
+      "test": "Wilcoxon signed-rank",
+      "contrast": "Tissue-weighted RWR flux vs Degree centrality",
+      "n": 746,
+      "statistic": 0.0,
+      "p_value": 8.947886097182289e-124
+    },
+    {
+      "cohort": "melanoma",
+      "test": "Friedman rank",
+      "contrast": "Tissue RWR vs betweenness vs degree",
+      "n": 746,
+      "statistic": 1492.0,
+      "p_value": 0.0
+    }
+  ]
+}

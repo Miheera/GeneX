@@ -1,10 +1,12 @@
 # GenX virtual knockout vs DepMap dependency: first validation
 
+> **Analysis scope:** This file is the earlier breast-only virtual-knockout analysis. Its weighted-path efficiency predictor and ≥10 finite-model target eligibility rule differ from the current five-cohort benchmark in [`multi_cohort_depmap_metrics.csv`](multi_cohort_depmap_metrics.csv). For manuscript and UI values, use that current artifact: breast tissue-weighted RWR ρ=+0.1146 (q=0.00134), degree centrality ρ=+0.1654 (q=6.01×10⁻⁶), and unweighted global-efficiency collapse ρ=+0.0922 (q=0.00708). These estimates are from distinct predictor definitions and target populations.
+
 ## Frozen population and data coverage
 
 The metadata rule selected 83 breast-cancer DepMap model IDs (`OncotreeLineage = Breast`; `OncotreePrimaryDisease = Invasive Breast Carcinoma`). Of those, 50 DepMap model IDs have rows in `CRISPRGeneEffect.csv` and contribute measurements; the 50 are not the complete set of metadata-eligible DepMap breast models. The other 33 lack matrix rows. Among the 50 represented models, 619 mapped GenX-gene/model cells are missing. Targets were eligible at ≥10 finite measurements, fixed before score calculation; **primary statistical N = 846 eligible GenX genes (not DepMap model IDs)**. No missing values were imputed.
 
-## Primary association
+## Primary association in this separate breast-only analysis
 
 Predictor: absolute signed GenX virtual-knockout efficiency change, `|ΔE|`, computed with the existing implementation and inverse tissue-weight path-cost default. Outcome: `−median(Chronos)` across each target's finite values in the represented breast models. Spearman ρ = **0.056068**; 95% target-bootstrap percentile CI **[-0.010918, 0.122753]** (B=10000, seed=20260929); asymptotic two-sided p = **0.103174**; target-label permutation empirical two-sided p = **0.10229** (B=10000, seed=20260930).
 

@@ -172,7 +172,7 @@ def discover_zscore_profiles() -> list[dict[str, str]]:
             "description": str(profile.get("description") or "").strip(),
         })
 
-    print("\n=== cBioPortal TCGA BRCA mRNA z-score profile candidates ===")
+    print(f"\n=== cBioPortal TCGA {STUDY_ID} mRNA z-score profile candidates ===")
     if candidates:
         for candidate in candidates:
             print(f"  ID:          {candidate['molecular_profile_id']}")
@@ -330,6 +330,7 @@ def fetch_tcga_expression(
 
 
 def main() -> None:
+    global STUDY_ID, SAMPLE_LIST_ID, RAW_EXPRESSION_PROFILE_ID
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--graph-path", type=Path, default=DEFAULT_GRAPH_PATH)
     parser.add_argument("--output-path", type=Path, default=DEFAULT_OUTPUT_PATH)
@@ -337,7 +338,13 @@ def main() -> None:
                         help="Print matching mRNA z-score profiles and exit without fetching expression data")
     parser.add_argument("--zscore-profile-id",
                         help="A reviewed mRNA-expression z-score profile ID returned by --discover-zscore-profile")
+    parser.add_argument("--study-id", default=STUDY_ID, help="cBioPortal TCGA study ID")
+    parser.add_argument("--sample-list-id", default=SAMPLE_LIST_ID, help="cBioPortal study sample-list ID")
+    parser.add_argument("--raw-profile-id", default=RAW_EXPRESSION_PROFILE_ID, help="cBioPortal raw RNA-seq molecular profile ID")
     args = parser.parse_args()
+    STUDY_ID = args.study_id
+    SAMPLE_LIST_ID = args.sample_list_id
+    RAW_EXPRESSION_PROFILE_ID = args.raw_profile_id
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if args.discover_zscore_profile:
         discover_zscore_profiles()

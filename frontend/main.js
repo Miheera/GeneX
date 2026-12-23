@@ -155,6 +155,7 @@ async function switchCancer(cancer) {
         loadCandidatePool(cancer),
         loadGraph(cancer),
     ]);
+    if (getApp('activeView') === 'plan') await loadDepmapValidation(cancer);
     const genes = new Set(state.allGeneList || []);
     if (state.selectedNodeId && genes.size && !genes.has(state.selectedNodeId)) {
         state.selectedNodeId = null;

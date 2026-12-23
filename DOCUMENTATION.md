@@ -2,29 +2,31 @@
 
 > **GenX is an Interactive Exploratory Network Analysis & Computational Hypothesis Generation Workbench.** Its outputs prioritize candidate target combinations for downstream wet-lab validation (for example, dual-CRISPR or Perturb-seq); they are not clinical diagnostic predictors.
 
-This document records the current frozen DepMap analysis, the parameter sensitivity results, the scope of the shipped calculations, and the verification status. GenX is a breast-cancer-focused research prototype. Its scores are network-derived hypotheses, not experimentally calibrated responses.
+This document records the current five-cohort DepMap benchmark, the separate breast-only frozen knockout analysis, parameter sensitivity results, and the scope of the shipped calculations. GenX scores are network-derived hypotheses, not experimentally calibrated responses.
 
 ## Two-tier candidate pipeline
 
-Candidate tables are cancer-scoped and use the single cleaned breast graph. Run `python backend/pipeline/build_candidate_table.py --cancer breast` to write the inexpensive all-node table (`candidate_table_breast.csv`). It includes graph degree, sampled weighted betweenness centrality, a cheap network-only selection score, TCGA median expression, expression provenance, primary-seed and top-degree flags, a `sample_stratum` label, and DGIdb annotations. It does not run knockout or RWR simulations.
+Candidate tables are cancer-scoped and use the matching configured graph. Run `python backend/pipeline/build_candidate_table.py --cancer breast` to write the inexpensive all-node table (`candidate_table_breast.csv`). It includes graph degree, sampled weighted betweenness centrality, a cheap network-only selection score, TCGA median expression, expression provenance, primary-seed and top-degree flags, a `sample_stratum` label, and DGIdb annotations. It does not run knockout or RWR simulations.
 
 Run `python backend/pipeline/build_candidate_table.py --cancer breast --pool --top-k 100 --workers 4 --resume` to simulate the configured pool: all primary seeds, their full one-hop interaction neighborhood, and the top K genes by the mean of their degree and weighted-betweenness percentile ranks. Checkpoints are keyed by cancer and graph format. Pool ranks, degree-residualized percentiles, and TSI are calculated only among the genes in that simulated pool; they are not full-graph ranks. Rows outside the pool return `simulated: false` and null simulation fields. `POST /api/candidates/{gene}/simulate` computes a single gene and caches it; an out-of-pool gene is ranked and assigned a band against the stored pool distribution, without recomputing that distribution.
 
 `--cancer NAME` selects `backend/data/cancers/NAME.json`, and scopes output tables/checkpoints and API cache entries. Breast is currently the bundled configuration. API examples: `GET /api/candidates?cancer=breast`; `POST /api/candidates/TP53/simulate?cancer=breast`.
 
-## Empirical validation summary
+## 5. Multi-cohort empirical results and generalizability
 
-The frozen comparison uses DepMap Public 26Q1 Chronos gene-effect data. For each eligible target, the phenotype is the negative median Chronos value across the 50 breast cancer cell lines represented in the gene-effect matrix; larger values therefore indicate stronger dependency. The gene-level analysis includes targets with at least 10 finite model values; the current statistical N is read from the regenerated result artifacts. The metadata query identified 83 breast models, but only 50 had matrix rows. No missing values were imputed.
+The current benchmark evaluates DepMap Public 26Q1 Chronos gene effects in five lineage-matched model cohorts. The outcome is negative median finite Chronos per target; missing effects are not imputed. The full target-level metric comparisons and uncertainty estimates are in [`validation/results/multi_cohort_depmap_metrics.csv`](validation/results/multi_cohort_depmap_metrics.csv) and its JSON companion. BH correction is applied across the five metrics within each cohort. Bootstrap confidence intervals use 10,000 target resamples with seed 20260929. Global efficiency uses a deterministic sample of 25 evenly spaced graph nodes as sources.
 
-| Predictor | N targets | Spearman ρ | Two-sided p | 95% bootstrap CI for ρ | BH FDR q | Interpretation |
-|---|---:|---:|---:|---:|---:|---|
-| Unweighted topological efficiency drop | 846 | +0.0303 | 0.3789 | [−0.0371, +0.0991] | 0.3789 | No detectable association |
-| Arithmetic tissue-weighted RWR L₁ flux magnitude | 846 | +0.1500 | 1.18 × 10⁻⁵ | [+0.0825, +0.2165] | 3.53 × 10⁻⁵ | Positive retrospective association; not a causal or prospective prediction |
-| Tissue-weighted structural efficiency drop | 846 | +0.0561 | 0.1032 | [−0.0056, +0.1201] | 0.1548 | No detectable association |
+| Cohort | Models | Targets | Degree ρ (q) | Betweenness ρ (q) | Efficiency collapse ρ (q) | Unweighted RWR ρ (q) | Tissue RWR ρ (q) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Breast | 50 | 852 | +0.1654 (6.01×10⁻⁶) | +0.1240 (7.15×10⁻⁴) | +0.0922 (0.00708) | +0.1078 (0.00204) | +0.1146 (0.00134) |
+| Colorectal | 63 | 781 | +0.1333 (4.67×10⁻⁴) | +0.2055 (3.38×10⁻⁸) | +0.0101 (0.7788) | −0.0595 (0.1612) | −0.0332 (0.4421) |
+| Lung | 53 | 748 | +0.1305 (8.65×10⁻⁴) | +0.1899 (8.29×10⁻⁷) | +0.0601 (0.1255) | −0.0539 (0.1412) | −0.0604 (0.1255) |
+| Ovary | 58 | 778 | +0.0818 (0.0376) | +0.1721 (6.85×10⁻⁶) | −0.0070 (0.8460) | +0.0723 (0.0547) | +0.1299 (7.03×10⁻⁴) |
+| Melanoma (SKCM) | 67 | 746 | +0.1954 (3.71×10⁻⁷) | +0.1867 (6.97×10⁻⁷) | −0.0547 (0.1358) | −0.0888 (0.0255) | −0.0822 (0.0309) |
 
-The multiple-testing family contains these three predictor associations and uses Benjamini–Hochberg correction. The published figure is generated from the frozen per-target points and this summary table by `python plot_depmap_correlation.py`; it writes a 300-DPI PNG and a vector SVG under `validation/results/`. The bootstrap intervals above are from the current checked-in 1,000-resample output. They differ slightly from earlier draft intervals, so the checked-in results are the source of truth.
+Degree centrality is strongest in breast and melanoma; betweenness centrality is strongest in colorectal, lung, and ovary. Tissue-weighted RWR flux is significant after within-cohort BH correction in breast and ovary, while the melanoma RWR estimates are negative and should be interpreted as cohort-specific associations. These comparisons do not establish that RWR adds predictive information beyond topology because no incremental or adjusted model comparison was performed. Global-efficiency collapse is significant only in breast among these five cohorts, so it should be described as lineage-restricted in this dataset rather than a general biomarker of cell lethality. All five primary cohorts meet the ≥50 represented-model requirement.
 
-The positive RWR association is an exploratory retrospective association within this frozen target set and cohort. It does not establish that STRING edges represent causal signaling, that RWR flux is a biological response, or that the score predicts an individual cell-line or patient outcome. The structural efficiency comparator is near zero in this evaluation.
+The refreshed multi-cohort figure is [`validation/figures/depmap_topology_vs_tissue_rwr.svg`](validation/figures/depmap_topology_vs_tissue_rwr.svg), with PNG and PDF companions. No full manuscript `.tex` source is checked in, so a manuscript-ready LaTeX table snippet is provided at [`validation/results/multi_cohort_depmap_table.tex`](validation/results/multi_cohort_depmap_table.tex); the CSV/JSON remain the data source of truth. The breast-only frozen virtual-knockout report in `validation/results/depmap_validation_summary.md` is a distinct retrospective analysis with an inverse tissue-weighted path-cost impact, a ≥10 finite-model eligibility rule, and different target counts. Its historical estimates are not interchangeable with the metrics above.
 
 ## Parameter sensitivity regimes
 
@@ -54,14 +56,14 @@ These tests exercise API handlers and simulation behavior in-process; they shoul
 ## 11 methodological boundaries
 
 1. **Association network:** STRING combined scores represent gene association evidence; they are not necessarily physical interactions, direction, activation, or causal effects.
-2. **Disease scope:** The shipped graph and cohort analyses are breast-cancer-focused. They do not establish performance in other cancers or tissues.
+2. **Disease scope:** The empirical comparison covers five configured solid-tumor cohorts only. It does not establish performance in other cancers or tissues.
 3. **Expression context:** Tissue weighting uses an expression profile to contextualize edges. It does not model regulation, protein abundance, or causal tissue-specific signaling.
 4. **RWR meaning:** RWR scores describe diffusion over a chosen graph operator. They are not biological time courses, kinetic rates, or dose-response curves.
 5. **Baseline choice:** Differential scores compare target-seeded diffusion with a uniform-seed baseline. This baseline is a computational reference, not an experimentally measured healthy or untreated state.
 6. **Inhibition and overexpression:** These modes apply a defined sign convention to a fixed-graph differential score. They do not physically modify gene expression or simulate downstream molecular mechanisms.
 7. **Virtual knockout:** Node deletion and resulting efficiency or betweenness changes measure graph structure. They are not direct estimates of cell death or gene essentiality.
 8. **Combinatorial synergy:** A non-additive network score is a mathematical comparison of single- and dual-seed shifts. It is not evidence of synthetic lethality without experimental validation.
-9. **DepMap association:** The reported association is retrospective and aggregated across 50 represented breast DepMap model IDs and 846 eligible gene targets. It is not an independent prospective validation, causal test, or patient-level prediction.
+9. **DepMap association:** The reported associations are retrospective and gene-level across five cohorts with at least 50 represented DepMap model IDs each. They are not independent prospective validation, causal tests, or patient-level predictions.
 10. **Annotations:** DGIdb, COSMIC, and other imported records provide evidence or interaction claims. Their presence does not establish drug approval, target engagement, efficacy, or suitability for a patient.
 11. **Intended use:** GenX is for interactive exploratory network analysis and computational hypothesis generation to prioritize downstream experiments such as dual-CRISPR or Perturb-seq. It is not a deterministic ODE kinetic simulator, clinical diagnostic predictor, or treatment recommendation system.
 

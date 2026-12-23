@@ -123,6 +123,7 @@ def build_tissue_weighted_graph(
     min_confidence: int = 900,
     weighting_mode: str = "arithmetic",
     expression_normalization: str = "minmax",
+    cancer: str = "breast",
 ) -> nx.Graph:
     """Build a tissue-contextualized STRING graph.
 
@@ -165,7 +166,8 @@ def build_tissue_weighted_graph(
             graph.add_edge(a, b, weight=baseline, string_weight=baseline,
                            confidence_score=int(confidence))
     _contextualize_expression(graph, expression, weighting_mode)
-    primary_seeds = set(load_seed_config()["seed_genes"])
+    seed_config = load_cancer_config(cancer)
+    primary_seeds = set(seed_config["seed_genes"])
     for node in graph:
         graph.nodes[node]["is_seed"] = node in primary_seeds
     graph.graph["path_cost_model"] = "inverse_tissue_weight"
@@ -173,7 +175,7 @@ def build_tissue_weighted_graph(
     graph.graph["weighting_mode"] = weighting_mode
     graph.graph["expression_normalization"] = expression_normalization
     graph.graph["expression_provenance"] = {
-        "node_count": graph.number_of_nodes(), "data_source": "TCGA BRCA PanCancer Atlas RNA-seq",
+        "node_count": graph.number_of_nodes(), "data_source": f"TCGA {str(seed_config.get('disease', cancer))} RNA-seq",
         "edge_count": graph.number_of_edges(),
     }
     return graph
@@ -187,6 +189,7 @@ def build_tissue_weighted_graph_from_string(
     weighting_mode: str = "arithmetic",
     min_confidence: int = 900,
     expression_normalization: str = "minmax",
+    cancer: str = "breast",
 ) -> nx.Graph:
     """Rebuild the fixed gene universe directly from STRING v12 gzip files.
 
@@ -200,7 +203,7 @@ def build_tissue_weighted_graph_from_string(
     if type(min_confidence) is not int or not 0 <= min_confidence <= 1000:
         raise ValueError("min_confidence must be an integer in [0, 1000]")
 
-    seed_config = load_seed_config()
+    seed_config = load_cancer_config(cancer)
     with Path(nodes_csv).open(newline="", encoding="utf-8-sig") as source:
         reader = csv.DictReader(source)
         if not reader.fieldnames or "gene_symbol" not in reader.fieldnames:
@@ -250,7 +253,7 @@ def build_tissue_weighted_graph_from_string(
         "min_confidence": min_confidence, "string_version": "12.0",
         "data_source": "raw_STRING_v12_links", "seed_genes": seed_config["seed_genes"],
         "node_universe_source": str(nodes_csv),
-        "expression_provenance": {"node_count": graph.number_of_nodes(), "data_source": "TCGA BRCA PanCancer Atlas RNA-seq", "removed_gene_count": 21, "edge_count": graph.number_of_edges()},
+        "expression_provenance": {"node_count": graph.number_of_nodes(), "data_source": f"TCGA {str(seed_config.get('disease', cancer))} RNA-seq", "removed_gene_count": 21, "edge_count": graph.number_of_edges()},
     })
     return graph
 
@@ -275,6 +278,7 @@ def _load_graph(cancer: str = "breast") -> nx.Graph:
             nodes_path, raw_links, raw_info, expression_path,
             weighting_mode=DEFAULT_WEIGHTING_MODE,
             min_confidence=int(seed_config.get("min_confidence_score", 900)),
+            cancer=cancer,
         )
         rebuilt.graph["cancer"] = cancer
         return rebuilt
@@ -282,7 +286,7 @@ def _load_graph(cancer: str = "breast") -> nx.Graph:
         logger.info("Loading tissue-weighted graph from %s", edges_path)
         loaded = build_tissue_weighted_graph(
             nodes_path, edges_path, expression_path, weighting_mode=DEFAULT_WEIGHTING_MODE,
-            min_confidence=int(seed_config.get("min_confidence_score", 900)),
+            min_confidence=int(seed_config.get("min_confidence_score", 900)), cancer=cancer,
         )
         result = loaded
         result.graph["cancer"] = cancer

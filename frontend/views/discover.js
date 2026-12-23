@@ -2,6 +2,7 @@ import { state } from '../store.js';
 import { API_BASE, apiFetch, fmt, fmtPct, setElem, showTooltip, moveTooltip, hideTooltip, showError, hideError } from '../api.js';
 
 const TOL_COLORS = { degree: '#2563eb', betweenness: '#7c3aed', random: '#059669' };
+let depmapRequestSequence = 0;
 
 export function setupToleranceControls() {
     document.getElementById('strategy-toggle')?.querySelectorAll('.toggle-btn').forEach(btn => {
@@ -618,7 +619,8 @@ export function renderExpressionScatter(points) {
 /* ═══════════════════════════════════════════════════════════════════
    DEPMAP BENCHMARK
 ═══════════════════════════════════════════════════════════════════ */
-export async function loadDepmapValidation() {
+export async function loadDepmapValidation(cancer = state.cancerType || document.getElementById('cancer-type')?.value || 'breast') {
+    const requestSequence = ++depmapRequestSequence;
     const loadingEl = document.getElementById('depmap-loading');
     const errorEl   = document.getElementById('depmap-error');
     const contentEl = document.getElementById('depmap-content');
@@ -628,33 +630,38 @@ export async function loadDepmapValidation() {
     if (contentEl) contentEl.hidden = true;
 
     try {
-        const res = await apiFetch(`${API_BASE}/api/analysis/depmap-validation`);
+        const res = await apiFetch(`${API_BASE}/api/analysis/depmap-validation?cancer=${encodeURIComponent(cancer)}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
+        if (requestSequence !== depmapRequestSequence) return;
         const primary = data.primary;
         const degree  = data.degree_baseline;
+        const rwr = (data.metric_summaries || []).find(metric => metric.metric === 'tissue_weighted_rwr_differential_flux');
 
         setElem('depmap-rho',          d3.format('+.3f')(primary.spearman_rho));
         setElem('depmap-ci',           `[${d3.format('+.3f')(primary.bootstrap_ci_lower)}, ${d3.format('+.3f')(primary.bootstrap_ci_upper)}]`);
         setElem('depmap-degree-rho',   d3.format('+.3f')(degree.spearman_rho));
         setElem('depmap-target-count', d3.format(',')(primary.N));
-        setElem('depmap-pvalues',      `GenX permutation p=${d3.format('.3f')(primary.permutation_p)}; degree baseline p=${d3.format('.3g')(degree.p_value)}. The GenX association is near zero.`);
+        const qFormat = value => value == null ? 'not available' : d3.format('.3g')(value);
+        setElem('depmap-pvalues', `Global efficiency collapse: asymptotic p=${d3.format('.3g')(primary.asymptotic_p ?? primary.p_value)}; BH q=${qFormat(primary.fdr_q_value)}. Degree baseline BH q=${qFormat(degree.fdr_q_value)}.`);
 
         const methodEl = document.getElementById('depmap-methodology');
-        if (methodEl) methodEl.innerHTML = `<strong>Frozen benchmark:</strong> ${data.provenance}. GenX impact vs. −median Chronos: ρ=${d3.format('+.4f')(primary.spearman_rho)}, asymptotic p=${d3.format('.3f')(primary.asymptotic_p)}. This result does not support predictive value for this metric in this cohort.`;
+        if (methodEl) methodEl.textContent = `Frozen benchmark: ${data.provenance}. ${data.cohort.lineage} cohort; ${Number(data.cohort.represented_models).toLocaleString()} represented DepMap models; ${Number(primary.N).toLocaleString()} target genes. Primary metric: global efficiency collapse, ρ=${d3.format('+.4f')(primary.spearman_rho)}, BH q=${qFormat(primary.fdr_q_value)}. Associations are retrospective and do not establish individual predictive value.`;
 
         const cohort = data.cohort;
-        setElem('depmap-cohort-counts', `${cohort.breast_metadata_models} breast models in metadata; ${cohort.breast_models_with_matrix_rows} represented in the CRISPR matrix; ${cohort.missing_gene_model_cells} missing gene/model values (not imputed).`);
+        const subtitle = document.getElementById('depmap-chart-subtitle');
+        if (subtitle) subtitle.textContent = `DepMap Public 26Q1 ${cancer} cohort — one point per represented target gene`;
+        setElem('depmap-audit-badge', `Tissue-weighted RWR BH q: ${qFormat(rwr?.fdr_q_value)}`);
+        setElem('depmap-cohort-counts', `${cancer}: ${Number(cohort.represented_models).toLocaleString()} represented cell line models from ${Number(cohort.metadata_models).toLocaleString()} eligible metadata models; ${Number(cohort.graph_nodes).toLocaleString()} graph nodes and ${Number(cohort.graph_edges).toLocaleString()} edges. Global efficiency is estimated from ${data.methodology?.global_efficiency_source_count ?? 25} deterministic sources.`);
 
-        const sensitivityRows = [
-            { analysis: 'Primary GenX impact', ...primary },
-            { analysis: 'Unweighted degree baseline', ...degree },
-            ...(data.sensitivities || []),
-        ];
+        const sensitivityRows = (data.metric_summaries || []).map(metric => ({
+            analysis: metric.label, N: metric.N, spearman_rho: metric.spearman_rho,
+            p_value: metric.asymptotic_p_value, fdr_q_value: metric.fdr_q_value,
+        }));
         const tbody = document.getElementById('depmap-sensitivity-rows');
         if (tbody) tbody.replaceChildren(...sensitivityRows.map(row => {
             const tr = document.createElement('tr');
-            [row.analysis.replaceAll('_', ' '), d3.format(',')(row.N), d3.format('+.4f')(row.spearman_rho), d3.format('.4g')(row.p_value ?? row.asymptotic_p)].forEach(val => {
+            [row.analysis, d3.format(',')(row.N), d3.format('+.4f')(row.spearman_rho), d3.format('.4g')(row.p_value), d3.format('.4g')(row.fdr_q_value)].forEach(val => {
                 const td = document.createElement('td'); td.textContent = val; tr.appendChild(td);
             });
             return tr;
@@ -664,6 +671,7 @@ export async function loadDepmapValidation() {
         loadingEl.hidden = true;
         if (contentEl) contentEl.hidden = false;
     } catch(err) {
+        if (requestSequence !== depmapRequestSequence) return;
         loadingEl.hidden = true;
         showError('depmap-error', `Failed to load DepMap benchmark: ${err.message}`);
     }
